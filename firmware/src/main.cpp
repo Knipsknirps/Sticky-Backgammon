@@ -100,11 +100,12 @@ void drawHowTo() {
   display.clear();
   display.rect(0, 0, 800, 70, sticky::kBlack, true);
   display.fontText(35, 0, "HOW TO PLAY", toybox_30, sticky::kWhite);
-  display.text(55, 110, "ROLL THEN TAP A CHECKER AND A MARKED POINT", 3);
-  display.text(55, 160, "HIT A LONE ENEMY ONTO THE BAR", 3);
-  display.text(55, 210, "RE ENTER FROM THE BAR FIRST", 3);
-  display.text(55, 260, "BRING ALL CHECKERS HOME THEN TAP OFF", 3);
-  drawButton(55, 355, 690, 70, "DONE");
+  const char* lines[] = {"MOVE:", "Roll, then tap a checker and a marked point.",
+                         "White moves lower right; black upper right.", "HIT:",
+                         "Hit a lone enemy onto the bar; re-enter first.", "BEAR OFF:",
+                         "Bring all checkers home, then tap OFF."};
+  for (int i = 0; i < 7; ++i) display.fontText(36, 76 + i * 42, lines[i], toybox_20);
+  drawButton(36, 410, 728, 52, "DONE");
 }
 
 void drawBoard() {
@@ -191,14 +192,14 @@ void drawBoard() {
   snprintf(off, sizeof(off), "OFF %d/%d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
   display.fontText(kBoardLeft, 429, off, toybox_20);
   if (!backgammon::over(game) && yourTurn && !game.diceCount) {
-    display.rect(642, 433, 82, 38, sticky::kBlack, true);
-    display.fontText(650, 432, "ROLL", toybox_20, sticky::kWhite);
+    display.rect(660, 426, 120, 40, sticky::kBlack, true);
+    display.fontText(660 + (120 - display.fontWidth("ROLL", toybox_14)) / 2,
+                     426 + (40 - toybox_14.advanceY) / 2, "ROLL", toybox_14, sticky::kWhite);
   }
-  display.text(nearby ? 729 : 725, 444, "MENU", 2);
   if (backgammon::over(game)) {
     display.rect(230, 170, 340, 90, sticky::kWhite, true);
     display.rect(230, 170, 340, 90);
-    display.text(275, 190, game.outcome == backgammon::Outcome::WhiteWins ? "WHITE WINS" : "BLACK WINS", 4);
+    display.fontText(275, 190, game.outcome == backgammon::Outcome::WhiteWins ? "WHITE WINS" : "BLACK WINS", toybox_20);
   }
 }
 
@@ -211,8 +212,8 @@ void draw() {
   else if (screen == Screen::Board || screen == Screen::Result) drawBoard();
   else {
     display.clear();
-    display.text(90, 130, screen == Screen::Searching ? "SEARCHING FOR PLAYER" : "FIRMWARE ERROR", 5);
-    display.text(100, 230, screen == Screen::Searching ? "OPEN CROSSPLAY NEARBY" : "CHECK DISPLAY AND TOUCH", 3);
+    display.fontText(90, 130, screen == Screen::Searching ? "SEARCHING FOR PLAYER" : "FIRMWARE ERROR", toybox_20);
+    display.fontText(100, 230, screen == Screen::Searching ? "OPEN CROSSPLAY NEARBY" : "CHECK DISPLAY AND TOUCH", toybox_20);
     drawButton(310, 355, 180, 60, "MENU");
   }
   display.refresh();
@@ -357,7 +358,7 @@ void tap(int x, int y) {
     return;
   }
   if (screen == Screen::HowTo) {
-    if (x >= 55 && x < 745 && y >= 355 && y < 425) {
+    if (x >= 36 && x < 764 && y >= 410 && y < 462) {
       screen = Screen::Menu;
       dirty = true;
     }
@@ -375,15 +376,8 @@ void tap(int x, int y) {
   if (screen != Screen::Board || backgammon::over(game)) return;
   if (!nearby && computer.active()) return;
   const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
-  if (x >= 725 && y > 432) {
-    if (nearby) crossplayLink.leave();
-    nearby = false;
-    screen = Screen::Menu;
-    dirty = true;
-    return;
-  }
   if (!yourTurn) return;
-  if (x > 640 && x < 725 && y > 432 && game.diceCount == 0) {
+  if (x >= 660 && x < 780 && y >= 426 && y < 466 && game.diceCount == 0) {
     const uint8_t beforeTurn = game.turn;
     backgammon::roll(game, die(), die());
     if (nearby) crossplay::advanceRevision(shared);
@@ -448,12 +442,6 @@ void setup() {
 
 void loop() {
   if (nearby) handleLink();
-  if (digitalRead(6) == LOW && screen != Screen::Menu) {
-    if (nearby) crossplayLink.leave();
-    nearby = false;
-    screen = Screen::Menu;
-    dirty = true;
-  }
   if (screen == Screen::Board && syncActive && millis() - syncStartedAt >= 10000) {
     crossplayLink.leave();
     nearby = false;
@@ -461,14 +449,17 @@ void loop() {
     screen = Screen::Error;
     dirty = true;
   }
-  if (screen == Screen::Board && syncActive) {
-    draw();
-    delay(20);
-    return;
-  }
-  if (screen == Screen::Board && !nearby && (computer.active() || game.turn != seat)) computerTurn();
+  if (screen == Screen::Board && !syncActive && !nearby && (computer.active() || game.turn != seat)) computerTurn();
   uint16_t x = 0, y = 0;
-  if (touch.read(x, y)) tap(x, y);
+  const TouchEvent event = touch.read(x, y);
+  if (event == TouchEvent::Tap && !syncActive) tap(x, y);
+  else if (event == TouchEvent::Back && screen != Screen::Menu) {
+    if (nearby) crossplayLink.leave();
+    nearby = false;
+    syncActive = false;
+    screen = Screen::Menu;
+    dirty = true;
+  }
   if (digitalRead(4) == LOW && screen == Screen::Menu) {
     screen = Screen::Difficulty;
     dirty = true;

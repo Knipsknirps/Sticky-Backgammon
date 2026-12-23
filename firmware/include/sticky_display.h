@@ -8,7 +8,9 @@
 #include <cstring>
 
 #include "sticky_geometry.h"
+#include "sticky_gesture.h"
 #include "fonts/toybox_10.h"
+#include "fonts/toybox_14.h"
 #include "fonts/toybox_20.h"
 #include "fonts/toybox_30.h"
 
@@ -33,6 +35,14 @@ class Display {
     digitalWrite(15, HIGH);
     buffer_ = static_cast<uint8_t*>(ps_malloc(kWidth * kHeight / 8));
     if (!buffer_) return false;
+#if !defined(STICKY_SSD2677)
+    previous_ = static_cast<uint8_t*>(ps_malloc(kWidth * kHeight / 8));
+    if (!previous_) {
+      free(buffer_);
+      buffer_ = nullptr;
+      return false;
+    }
+#endif
     SPI.begin(13, 12, 14, 15);
     SPI.setFrequency(10000000);
     clear();
@@ -183,11 +193,16 @@ class Display {
     const uint8_t zero[] = {0x00, 0x00};
     command(0x4E); data(zero, sizeof(zero));
     command(0x4F); data(zero, sizeof(zero));
-    command(0x26); writeMonoFrame();
-    command(0x24); writeMonoFrame();
-    command(0x22); data(0xF7);
+    const bool fast = refreshCount_ > 0 && refreshCount_ % 20 != 0;
+    command(0x26); writeMonoFrame(fast ? previous_ : buffer_);
+    command(0x24); writeMonoFrame(buffer_);
+    command(0x21); data(fast ? 0x00 : 0x40);
+    command(0x3C); data(fast ? 0x80 : 0x01);
+    command(0x22); data(fast ? 0xFF : 0xF7);
     command(0x20);
     waitBusy(30000);
+    memcpy(previous_, buffer_, kWidth * kHeight / 8);
+    ++refreshCount_;
     command(0x10); data(0x03);
 #endif
     delay(50);
@@ -247,10 +262,10 @@ class Display {
     digitalWrite(16, HIGH); digitalWrite(15, LOW); SPI.writeBytes(bytes, length); digitalWrite(15, HIGH);
     SPI.endTransaction();
   }
-  void writeMonoFrame() {
+  void writeMonoFrame(const uint8_t* frame) {
     uint8_t row[100];
     for (int y = 0; y < kHeight; ++y) {
-      const uint8_t* source = buffer_ + static_cast<size_t>(y) * 100;
+      const uint8_t* source = frame + static_cast<size_t>(y) * 100;
       for (int i = 0; i < 100; ++i) row[i] = reverse(source[99 - i]);
       data(row, sizeof(row));
     }
@@ -268,6 +283,10 @@ class Display {
   }
 
   uint8_t* buffer_ = nullptr;
+#if !defined(STICKY_SSD2677)
+  uint8_t* previous_ = nullptr;
+  uint32_t refreshCount_ = 0;
+#endif
 };
 
 class Touch {
@@ -287,26 +306,29 @@ class Touch {
     return write(0x814E, 0);
   }
 
-  bool read(uint16_t& x, uint16_t& y) {
+  TouchEvent read(uint16_t& x, uint16_t& y) {
     uint8_t status = 0;
-    if (!readRegister(0x814E, &status, 1) || !(status & 0x80)) return false;
+    if (!readRegister(0x814E, &status, 1) || !(status & 0x80)) return TouchEvent::None;
     const uint8_t count = status & 0x0F;
     uint8_t bytes[8]{};
     const bool valid = count == 1 && readRegister(0x8150, bytes, sizeof(bytes));
     if (!write(0x814E, 0)) {
       Serial.println("GT911 status clear failed");
-      return false;
+      return TouchEvent::None;
     }
     if (!count) {
-      pressed_ = false;
-      return false;
+      return gesture_.release(millis(), x, y);
     }
-    if (!valid || pressed_) return false;
-    pressed_ = true;
+    if (count > 1) {
+      gesture_.cancel();
+      return TouchEvent::None;
+    }
+    if (!valid) return TouchEvent::None;
     const uint16_t rawX = static_cast<uint16_t>(bytes[0] | (bytes[1] << 8));
     const uint16_t rawY = static_cast<uint16_t>(bytes[2] | (bytes[3] << 8));
     touchToPanel(rawX, rawY, x, y);
-    return true;
+    gesture_.contact(x, y, millis());
+    return TouchEvent::None;
   }
 
  private:
@@ -341,7 +363,7 @@ class Touch {
   }
   TwoWire wire_{0};
   uint8_t address_ = 0;
-  bool pressed_ = false;
+  TouchGesture gesture_;
 };
 
 }  // namespace sticky

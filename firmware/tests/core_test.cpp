@@ -7,15 +7,41 @@
 #include "crossplay_protocol.h"
 #include "crossplay_state.h"
 #include "sticky_geometry.h"
+#include "sticky_gesture.h"
 
 int main() {
   uint16_t x = 0, y = 0;
   sticky::touchToPanel(479, 799, x, y);
-  assert(x == 0 && y == 0);
+  assert(x == 0 && y == 479);
   sticky::touchToPanel(0, 0, x, y);
-  assert(x == 799 && y == 479);
+  assert(x == 799 && y == 0);
   sticky::touchToPanel(239, 399, x, y);
-  assert(x == 400 && y == 240);
+  assert(x == 400 && y == 239);
+  sticky::touchToPanel(150, 399, x, y);
+  assert(x == 400 && y >= 120 && y < 190);
+  sticky::touchToPanel(320, 399, x, y);
+  assert(x == 400 && y >= 290 && y < 360);
+  sticky::touchToPanel(450, 119, x, y);
+  assert(x >= 660 && x < 780 && y >= 426 && y < 466);
+  sticky::TouchGesture gesture;
+  gesture.contact(50, 150, 100);
+  gesture.contact(52, 151, 150);
+  assert(gesture.release(200, x, y) == sticky::TouchEvent::Tap && x == 52 && y == 151);
+  gesture.contact(10, 200, 300);
+  gesture.contact(120, 205, 400);
+  assert(gesture.release(450, x, y) == sticky::TouchEvent::Back);
+  gesture.contact(300, 200, 500);
+  gesture.contact(400, 200, 600);
+  assert(gesture.release(650, x, y) == sticky::TouchEvent::None);
+  gesture.contact(10, 200, 700);
+  gesture.contact(120, 200, 1500);
+  assert(gesture.release(1501, x, y) == sticky::TouchEvent::None);
+  gesture.contact(100, 100, 1600);
+  gesture.cancel();
+  gesture.contact(100, 100, 1650);
+  assert(gesture.release(1700, x, y) == sticky::TouchEvent::None);
+  gesture.contact(100, 100, 1800);
+  assert(gesture.release(1900, x, y) == sticky::TouchEvent::Tap);
   for (int p = 0; p < backgammon::kPoints; ++p) {
     const int center = sticky::pointX(p) + sticky::kPointWidth / 2;
     assert(sticky::pointAt(center, p < 12 ? 100 : 400) == p);
