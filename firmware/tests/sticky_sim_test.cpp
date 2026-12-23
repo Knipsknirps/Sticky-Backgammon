@@ -75,7 +75,7 @@ int main() {
   setup();
   loop();
   assert(screen == Screen::Menu);
-  tapScreen(400, 325);
+  tapScreen(400, 240);
   assert(screen == Screen::HowTo);
   swipeBack();
   assert(screen == Screen::Menu);
@@ -83,15 +83,34 @@ int main() {
   assert(screen == Screen::Difficulty);
   tapScreen(400, 155);
   assert(screen == Screen::Board);
+  assert(hasSavedGame && !sim::savedGame.empty());
+  const auto opening = game;
+  swipeBack();
+  assert(screen == Screen::Menu && hasSavedGame);
+  tapScreen(400, 155);
+  assert(screen == Screen::Board && std::memcmp(&opening, &game, sizeof(game)) == 0);
 
   int rolls = 0, movesPlayed = 0, computerSteps = 0;
-  bool checkedDice = false, leftMove = false, rightMove = false;
+  bool checkedDice = false, leftMove = false, rightMove = false, interrupted = false, rebooted = false;
+  bool computerRebooted = false;
   for (int iterations = 0; iterations < 3000 && !backgammon::over(game); ++iterations) {
     assert(screen == Screen::Board);
     if (game.turn != seat || computer.active()) {
       sim::now += 1200;
       loop();
       ++computerSteps;
+      if (!computerRebooted && computer.active() && game.turn != seat && game.diceCount > 0) {
+        const auto before = game;
+        computer.reset();
+        game = {};
+        hasSavedGame = false;
+        setup();
+        assert(hasSavedGame && screen == Screen::Menu);
+        lastAiMove = sim::now;
+        tapScreen(400, 155);
+        assert(screen == Screen::Board && std::memcmp(&before, &game, sizeof(game)) == 0);
+        computerRebooted = true;
+      }
       continue;
     }
     if (!game.diceCount) {
@@ -108,7 +127,13 @@ int main() {
     backgammon::Move available[backgammon::kMaxMoves];
     const int count = backgammon::moves(game, available);
     assert(count > 0);
-    const auto move = available[count - 1];
+    auto move = available[count - 1];
+    for (int i = 0; i < count; ++i) {
+      if (available[i].from == move.from && available[i].to == move.to) {
+        move = available[i];
+        break;
+      }
+    }
     auto expected = game;
     assert(backgammon::play(expected, move));
     int x, y;
@@ -123,11 +148,42 @@ int main() {
     tapScreen(x, y);
     assert(std::memcmp(&expected, &game, sizeof(game)) == 0);
     ++movesPlayed;
+    if (!interrupted && game.turn == seat && game.diceCount > 0) {
+      const auto before = game;
+      swipeBack();
+      assert(screen == Screen::Menu && hasSavedGame);
+      tapScreen(400, 155);
+      assert(screen == Screen::Board && std::memcmp(&before, &game, sizeof(game)) == 0);
+      interrupted = true;
+    }
+    if (interrupted && !rebooted) {
+      const auto before = game;
+      computer.reset();
+      game = {};
+      hasSavedGame = false;
+      setup();
+      assert(hasSavedGame && screen == Screen::Menu);
+      tapScreen(400, 155);
+      assert(screen == Screen::Board && std::memcmp(&before, &game, sizeof(game)) == 0);
+      rebooted = true;
+    }
   }
   assert(backgammon::over(game) && screen == Screen::Result);
-  assert(checkedDice && leftMove && rightMove && rolls > 0 && movesPlayed > 0 && computerSteps > 0);
+  assert(checkedDice && leftMove && rightMove && interrupted && rebooted && computerRebooted &&
+         rolls > 0 && movesPlayed > 0 && computerSteps > 0);
+  assert(!hasSavedGame && sim::savedGame.empty());
   swipeBack();
   assert(screen == Screen::Menu);
+  sim::savedGame = {1, 2, 3};
+  sticky::SavedGame invalid{};
+  assert(store.load(invalid) == sticky::LoadResult::Error);
+  sim::savedGame.clear();
+  sim::storageFailure = true;
+  assert(store.load(invalid) == sticky::LoadResult::Error);
+  backgammon::start(game);
+  assert(!store.save(game, backgammon::Difficulty::Easy));
+  assert(!store.clear());
+  sim::storageFailure = false;
   std::printf("Firmware simulator: completed game, %d rolls, %d player moves, %d computer steps.\n",
               rolls, movesPlayed, computerSteps);
 }

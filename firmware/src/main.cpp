@@ -6,25 +6,25 @@
 
 #include "backgammon_core.h"
 #include "backgammon_flow.h"
-#include "crossplay_link.h"
 #include "sticky_display.h"
+#include "sticky_save.h"
 
 namespace {
-enum class Screen : uint8_t { Menu, Difficulty, HowTo, Searching, Board, Result, Error };
+enum class Screen : uint8_t { Menu, Difficulty, HowTo, Board, Result, Error };
 
 sticky::Display display;
 sticky::Touch touch;
-crossplay::Link crossplayLink;
+sticky::SaveStore store;
 Screen screen = Screen::Menu;
 backgammon::Game game{};
-crossplay::SharedGame shared{};
+sticky::SavedGame saved{};
 uint8_t seat = backgammon::kWhite;
 int8_t picked = -2;
-bool nearby = false;
-bool syncActive = false;
-crossplay::SyncStage syncStage = crossplay::SyncStage::Offer;
-uint32_t syncStartedAt = 0;
+bool hasSavedGame = false;
+bool saveError = false;
 uint32_t lastAiMove = 0;
+uint32_t passStartedAt = 0;
+bool passActive = false;
 bool dirty = true;
 backgammon::Difficulty difficulty = backgammon::Difficulty::Easy;
 backgammon::ComputerTurn computer;
@@ -82,9 +82,10 @@ void drawMenu() {
   display.clear();
   display.rect(0, 0, 800, 70, sticky::kBlack, true);
   display.fontText(35, 0, "BACKGAMMON", toybox_30, sticky::kWhite);
-  drawButton(55, 120, 690, 70, "PLAY");
-  drawButton(55, 205, 690, 70, "PLAY NEARBY");
-  drawButton(55, 290, 690, 70, "HOW TO PLAY");
+  if (hasSavedGame) drawButton(55, 120, 690, 70, "CONTINUE GAME");
+  drawButton(55, hasSavedGame ? 205 : 120, 690, 70, "PLAY");
+  drawButton(55, hasSavedGame ? 290 : 205, 690, 70, "HOW TO PLAY");
+  if (saveError) display.fontText(55, 390, "SAVE FAILED", toybox_14);
 }
 
 void drawDifficulty() {
@@ -173,12 +174,29 @@ void drawBoard() {
     }
   }
 
+  if (computer.active() && computer.destination() >= 0 &&
+      computer.destination() < backgammon::kPoints) {
+    const int dest = computer.destination();
+    const int y = dest < 12 ? kBoardTop : kBoardTop + kBoardHeight / 2;
+    frameRect(pointX(dest), y, kPointWidth, kBoardHeight / 2, sticky::kWhite, 5);
+    frameRect(pointX(dest), y, kPointWidth, kBoardHeight / 2, sticky::kBlack, 2);
+  }
+
   char status[40];
-  const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
+  const bool yourTurn = game.turn == seat && !computer.active();
   if (backgammon::over(game)) {
     snprintf(status, sizeof(status), "GAME OVER");
+  } else if (saveError) {
+    snprintf(status, sizeof(status), "SAVE FAILED");
+  } else if (passActive) {
+    snprintf(status, sizeof(status), "YOU PASS: %d %d", game.dice[0], game.dice[1]);
+  } else if (computer.passed()) {
+    snprintf(status, sizeof(status), "CPU PASSES: %d %d", computer.dieA(), computer.dieB());
   } else if (!yourTurn) {
-    snprintf(status, sizeof(status), nearby ? "OPPONENT TURN" : "CPU TURN");
+    int used = snprintf(status, sizeof(status), "CPU DICE");
+    for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
+      used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
+    if (!game.diceCount) snprintf(status, sizeof(status), "CPU TURN");
   } else if (!game.diceCount) {
     snprintf(status, sizeof(status), "YOUR TURN: ROLL");
   } else {
@@ -186,7 +204,7 @@ void drawBoard() {
     for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
       used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
   }
-  const bool canRoll = !backgammon::over(game) && yourTurn && !game.diceCount;
+  const bool canRoll = !backgammon::over(game) && !passActive && yourTurn && !game.diceCount;
   const EpdFontData& statusFont = game.diceCount || !yourTurn ? toybox_20 : toybox_10;
   const int statusWidth = display.fontWidth(status, statusFont);
   const int statusX = canRoll ? 430 - statusWidth / 2 : 730 - statusWidth;
@@ -200,9 +218,12 @@ void drawBoard() {
                      426 + (40 - toybox_14.advanceY) / 2, "ROLL", toybox_14, sticky::kWhite);
   }
   if (backgammon::over(game)) {
-    display.rect(230, 170, 340, 90, sticky::kWhite, true);
-    display.rect(230, 170, 340, 90);
-    display.fontText(275, 190, game.outcome == backgammon::Outcome::WhiteWins ? "WHITE WINS" : "BLACK WINS", toybox_20);
+    display.rect(0, 70, 800, 410, sticky::kWhite, true);
+    const char* result = game.outcome == backgammon::Outcome::WhiteWins ? "YOU WIN" : "THEY WIN";
+    display.fontText((800 - display.fontWidth(result, toybox_30)) / 2, 150, result, toybox_30);
+    drawButton(36, 340, 728, 52, "AGAIN");
+    drawButton(36, 404, 728, 52, "DONE");
+    if (saveError) display.fontText(36, 290, "SAVE FAILED", toybox_14);
   }
 }
 
@@ -215,121 +236,47 @@ void draw() {
   else if (screen == Screen::Board || screen == Screen::Result) drawBoard();
   else {
     display.clear();
-    display.fontText(90, 130, screen == Screen::Searching ? "SEARCHING FOR PLAYER" : "FIRMWARE ERROR", toybox_20);
-    display.fontText(100, 230, screen == Screen::Searching ? "OPEN CROSSPLAY NEARBY" : "CHECK DISPLAY AND TOUCH", toybox_20);
+    display.fontText(90, 130, "FIRMWARE ERROR", toybox_20);
+    display.fontText(100, 230, "CHECK DISPLAY AND TOUCH", toybox_20);
     drawButton(310, 355, 180, 60, "MENU");
   }
   display.refresh();
 }
 
+void persistGame() {
+  if (backgammon::over(game)) {
+    saveError = !store.clear();
+    if (!saveError) hasSavedGame = false;
+  } else {
+    saveError = !store.save(game, difficulty);
+    if (!saveError) {
+      saved = {1, game, difficulty};
+      hasSavedGame = true;
+    }
+  }
+  if (saveError) {
+    hasSavedGame = false;
+    Serial.println("Backgammon save failed");
+  }
+}
+
 void startSolo() {
-  nearby = false;
-  syncActive = false;
   seat = backgammon::kWhite;
   picked = -2;
   computer.reset();
+  passActive = false;
   backgammon::start(game);
   uint8_t white, black;
   do { white = die(); black = die(); } while (white == black);
   backgammon::openingRoll(game, white, black);
+  persistGame();
   screen = Screen::Board;
   dirty = true;
 }
 
-bool sendState(uint8_t exchange) {
-  shared.game = game;
-  shared.senderSeat = seat;
-  shared.exchange = exchange;
-  if (!crossplayLink.submit(shared)) return false;
-  return true;
-}
-
-void startNearby() {
-  if (!crossplayLink.begin()) {
-    screen = Screen::Error;
-  } else {
-    nearby = true;
-    syncActive = false;
-    picked = -2;
-    screen = Screen::Searching;
-  }
-  dirty = true;
-}
-
-bool synchronize(const crossplay::SharedGame& incoming) {
-  const crossplay::SyncAction action = crossplay::synchronize(shared, incoming, seat, false, syncStage);
-  if (action == crossplay::SyncAction::Reject) return false;
-  game = shared.game;
-  if (action == crossplay::SyncAction::SendAnswer && !sendState(crossplay::kAnswer)) return false;
-  if (action == crossplay::SyncAction::SendLive && !sendState(crossplay::kLive)) return false;
-  if (action == crossplay::SyncAction::SendReady && !sendState(crossplay::kReady)) return false;
-  if (syncStage == crossplay::SyncStage::Done) syncActive = false;
-  dirty = true;
-  return true;
-}
-
-void handleLink() {
-  crossplayLink.update();
-  if (crossplayLink.searching()) screen = Screen::Searching;
-  if (crossplayLink.ended()) {
-    crossplayLink.leave();
-    nearby = false;
-    syncActive = false;
-    screen = Screen::Menu;
-    dirty = true;
-    return;
-  }
-  if (crossplayLink.matched() && screen == Screen::Searching) {
-    seat = crossplayLink.goesFirst() ? backgammon::kWhite : backgammon::kBlack;
-    backgammon::start(game);
-    syncStage = crossplayLink.goesFirst() ? crossplay::SyncStage::Answer : crossplay::SyncStage::Offer;
-    syncActive = true;
-    syncStartedAt = millis();
-    screen = Screen::Board;
-    if (crossplayLink.goesFirst()) {
-      do {
-        shared = {};
-        for (uint8_t& byte : shared.id) byte = static_cast<uint8_t>(esp_random());
-        shared.id[0] |= 1;
-        shared.whiteDie = die();
-        shared.blackDie = die();
-      } while (shared.whiteDie == shared.blackDie);
-      backgammon::openingRoll(game, shared.whiteDie, shared.blackDie);
-      shared.game = game;
-      shared.exchange = crossplay::kOffer;
-      shared.senderSeat = seat;
-      sendState(crossplay::kOffer);
-    }
-    dirty = true;
-  }
-  crossplay::SharedGame arriving{};
-  if (crossplayLink.takeIncoming(arriving)) {
-    if (syncActive) {
-      if (!synchronize(arriving)) {
-        crossplayLink.leave();
-        nearby = false;
-        syncActive = false;
-        screen = Screen::Error;
-      }
-    } else if (crossplay::validShared(arriving) && arriving.exchange == crossplay::kLive &&
-               !memcmp(shared.id, arriving.id, sizeof(shared.id)) &&
-               crossplay::revision(arriving) > crossplay::revision(shared) && arriving.senderSeat != seat &&
-               (backgammon::over(arriving.game) || arriving.game.turn == seat)) {
-      shared = arriving;
-      game = arriving.game;
-      picked = -2;
-      if (backgammon::over(game)) screen = Screen::Result;
-      dirty = true;
-    }
-  }
-}
-
 void finishMove() {
   picked = -2;
-  if (nearby) {
-    crossplay::advanceRevision(shared);
-    if (game.turn != seat || backgammon::over(game)) sendState(crossplay::kLive);
-  }
+  persistGame();
   if (backgammon::over(game)) screen = Screen::Result;
   dirty = true;
 }
@@ -344,9 +291,17 @@ bool isLegalSource(int point) {
 void tap(int x, int y) {
   if (screen == Screen::Menu) {
     if (x < 55 || x >= 745) return;
-    if (y >= 120 && y < 190) screen = Screen::Difficulty;
-    else if (y >= 205 && y < 275) { startNearby(); return; }
-    else if (y >= 290 && y < 360) screen = Screen::HowTo;
+    if (hasSavedGame && y >= 120 && y < 190) {
+      game = saved.game;
+      difficulty = saved.difficulty;
+      seat = backgammon::kWhite;
+      picked = -2;
+      computer.reset();
+      passActive = false;
+      screen = Screen::Board;
+    }
+    else if (y >= (hasSavedGame ? 205 : 120) && y < (hasSavedGame ? 275 : 190)) screen = Screen::Difficulty;
+    else if (y >= (hasSavedGame ? 290 : 205) && y < (hasSavedGame ? 360 : 275)) screen = Screen::HowTo;
     else return;
     dirty = true;
     return;
@@ -367,24 +322,31 @@ void tap(int x, int y) {
     }
     return;
   }
-  if (screen == Screen::Searching || screen == Screen::Error || screen == Screen::Result) {
+  if (screen == Screen::Result) {
+    if (x >= 36 && x < 764 && y >= 340 && y < 392) screen = Screen::Difficulty;
+    else if (x >= 36 && x < 764 && y >= 404 && y < 456) screen = Screen::Menu;
+    else return;
+    dirty = true;
+    return;
+  }
+  if (screen == Screen::Error) {
     if (y > 340 && y < 440) {
-      if (nearby) crossplayLink.leave();
-      nearby = false;
       screen = Screen::Menu;
       dirty = true;
     }
     return;
   }
   if (screen != Screen::Board || backgammon::over(game)) return;
-  if (!nearby && computer.active()) return;
-  const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
+  if (computer.active() || passActive) return;
+  const bool yourTurn = game.turn == seat;
   if (!yourTurn) return;
   if (x >= 660 && x < 780 && y >= 426 && y < 466 && game.diceCount == 0) {
-    const uint8_t beforeTurn = game.turn;
     backgammon::roll(game, die(), die());
-    if (nearby) crossplay::advanceRevision(shared);
-    if (game.turn != beforeTurn && nearby) sendState(crossplay::kLive);
+    if (backgammon::blockedRoll(game)) {
+      passActive = true;
+      passStartedAt = millis();
+    }
+    persistGame();
     dirty = true;
     return;
   }
@@ -412,11 +374,13 @@ void tap(int x, int y) {
 }
 
 void computerTurn() {
-  if (nearby || screen != Screen::Board || (!computer.active() && game.turn == seat) || backgammon::over(game)) return;
+  if (screen != Screen::Board || (!computer.active() && game.turn == seat) || backgammon::over(game)) return;
   if (millis() - lastAiMove < 1200) return;
   lastAiMove = millis();
   const bool starting = !computer.active();
+  const backgammon::Game before = game;
   const auto step = computer.advance(game, starting ? die() : 0, starting ? die() : 0, difficulty);
+  if (memcmp(&before, &game, sizeof(game)) != 0) persistGame();
   picked = static_cast<int8_t>(computer.selected());
   if (step == backgammon::ComputerTurn::Step::Error) {
     Serial.println("Computer could not play selected move");
@@ -439,27 +403,28 @@ void setup() {
     dirty = true;
     return;
   }
+  const auto loaded = store.load(saved);
+  hasSavedGame = loaded == sticky::LoadResult::Loaded;
+  saveError = loaded == sticky::LoadResult::Error;
+  if (saveError) Serial.println("Backgammon save could not be read");
   screen = Screen::Menu;
   dirty = true;
 }
 
 void loop() {
-  if (nearby) handleLink();
-  if (screen == Screen::Board && syncActive && millis() - syncStartedAt >= 10000) {
-    crossplayLink.leave();
-    nearby = false;
-    syncActive = false;
-    screen = Screen::Error;
+  if (passActive && millis() - passStartedAt >= 1800) {
+    passActive = false;
     dirty = true;
   }
-  if (screen == Screen::Board && !syncActive && !nearby && (computer.active() || game.turn != seat)) computerTurn();
+  if (screen == Screen::Board && !passActive && (computer.active() || game.turn != seat)) computerTurn();
   uint16_t x = 0, y = 0;
   const TouchEvent event = touch.read(x, y);
-  if (event == TouchEvent::Tap && !syncActive) tap(x, y);
+  if (event == TouchEvent::Tap) tap(x, y);
   else if (event == TouchEvent::Back && screen != Screen::Menu) {
-    if (nearby) crossplayLink.leave();
-    nearby = false;
-    syncActive = false;
+    if (screen == Screen::Board && saveError) persistGame();
+    computer.reset();
+    picked = -2;
+    passActive = false;
     screen = Screen::Menu;
     dirty = true;
   }
