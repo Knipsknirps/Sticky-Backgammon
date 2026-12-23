@@ -34,7 +34,7 @@ uint8_t die() { return static_cast<uint8_t>(esp_random() % 6 + 1); }
 
 void drawButton(int x, int y, int w, int h, const char* label) {
   display.rect(x, y, w, h);
-  display.text(x + 9, y + 9, label, 3);
+  display.fontText(x + 12, y + (h - toybox_20.advanceY) / 2, label, toybox_20);
 }
 
 void drawTriangle(int point) {
@@ -81,7 +81,7 @@ void frameRect(int x, int y, int width, int height, uint8_t color, int thickness
 void drawMenu() {
   display.clear();
   display.rect(0, 0, 800, 70, sticky::kBlack, true);
-  display.text(35, 18, "BACKGAMMON", 6, sticky::kWhite);
+  display.fontText(35, 0, "BACKGAMMON", toybox_30, sticky::kWhite);
   drawButton(55, 120, 690, 70, "PLAY");
   drawButton(55, 205, 690, 70, "PLAY NEARBY");
   drawButton(55, 290, 690, 70, "HOW TO PLAY");
@@ -90,7 +90,7 @@ void drawMenu() {
 void drawDifficulty() {
   display.clear();
   display.rect(0, 0, 800, 70, sticky::kBlack, true);
-  display.text(35, 18, "DIFFICULTY", 6, sticky::kWhite);
+  display.fontText(35, 0, "DIFFICULTY", toybox_30, sticky::kWhite);
   drawButton(55, 120, 690, 70, "EASY");
   drawButton(55, 205, 690, 70, "MEDIUM");
   drawButton(55, 290, 690, 70, "HARD");
@@ -99,7 +99,7 @@ void drawDifficulty() {
 void drawHowTo() {
   display.clear();
   display.rect(0, 0, 800, 70, sticky::kBlack, true);
-  display.text(35, 18, "HOW TO PLAY", 6, sticky::kWhite);
+  display.fontText(35, 0, "HOW TO PLAY", toybox_30, sticky::kWhite);
   display.text(55, 110, "ROLL THEN TAP A CHECKER AND A MARKED POINT", 3);
   display.text(55, 160, "HIT A LONE ENEMY ONTO THE BAR", 3);
   display.text(55, 210, "RE ENTER FROM THE BAR FIRST", 3);
@@ -109,9 +109,8 @@ void drawHowTo() {
 
 void drawBoard() {
   display.clear();
-  display.rect(kBoardLeft, 18, kBoardWidth, 38, sticky::kBlack, true);
-  display.text(kBoardLeft + 16, 27, "BACKGAMMON", 4, sticky::kWhite);
-  display.text(nearby ? 603 : 619, 31, nearby ? "NEARBY" : "SOLO", 2, sticky::kWhite);
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "BACKGAMMON", toybox_30, sticky::kWhite);
 
   for (int p = 0; p < 24; ++p) drawTriangle(p);
   const int barX = kBoardLeft + (kBoardWidth - kBarWidth) / 2;
@@ -142,7 +141,7 @@ void drawBoard() {
 
   const int offY = kBoardTop + kBoardHeight / 2 - 16;
   display.rect(kBoardLeft + kBoardWidth, offY, 54, 28);
-  display.text(kBoardLeft + kBoardWidth + 10, offY + 7, "OFF", 2);
+  display.fontText(kBoardLeft + kBoardWidth + 3, offY + 2, "OFF", toybox_10);
 
   if (picked >= backgammon::kFromBar) {
     int x = barX;
@@ -186,12 +185,15 @@ void drawBoard() {
     for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
       used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
   }
-  const int statusX = 400 - static_cast<int>(strlen(status)) * 12;
-  display.text(statusX, 442, status, 3);
+  const int statusX = 440 - display.fontWidth(status, toybox_10) / 2;
+  display.fontText(statusX, 433, status, toybox_10);
   char off[20];
   snprintf(off, sizeof(off), "OFF %d/%d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
-  display.text(kBoardLeft, 442, off, 3);
-  if (!backgammon::over(game) && yourTurn && !game.diceCount) drawButton(642, 433, 82, 38, "ROLL");
+  display.fontText(kBoardLeft, 429, off, toybox_20);
+  if (!backgammon::over(game) && yourTurn && !game.diceCount) {
+    display.rect(642, 433, 82, 38, sticky::kBlack, true);
+    display.fontText(650, 432, "ROLL", toybox_20, sticky::kWhite);
+  }
   display.text(nearby ? 729 : 725, 444, "MENU", 2);
   if (backgammon::over(game)) {
     display.rect(230, 170, 340, 90, sticky::kWhite, true);

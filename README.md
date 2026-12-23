@@ -61,4 +61,4 @@ werden.
 
 Die GT911-Touchkoordinaten verwenden das Sticky-Profil des CrossPlay-SDKs.
 Die Darstellung ist noch keine vollständige Übernahme der CrossPlay-Oberfläche:
-Originalschriftarten, Spielstandspeicherung, Statistik und Fortsetzen fehlen.
+Spielstandspeicherung, Statistik und Fortsetzen fehlen.

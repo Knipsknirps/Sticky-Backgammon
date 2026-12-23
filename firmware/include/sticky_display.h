@@ -8,6 +8,9 @@
 #include <cstring>
 
 #include "sticky_geometry.h"
+#include "fonts/toybox_10.h"
+#include "fonts/toybox_20.h"
+#include "fonts/toybox_30.h"
 
 namespace sticky {
 
@@ -93,6 +96,32 @@ class Display {
             rect(x + col * scale, y + row * scale, scale, scale, color, true);
       x += 4 * scale;
     }
+  }
+
+  void fontText(int x, int y, const char* value, const EpdFontData& font, uint8_t color = kBlack) {
+    while (value && *value) {
+      const unsigned char c = static_cast<unsigned char>(*value++);
+      if (c < 0x20 || c > 0x7e) continue;
+      const EpdGlyph& glyph = font.glyph[c - 0x20];
+      const uint8_t* bitmap = font.bitmap + glyph.dataOffset;
+      for (int row = 0; row < glyph.height; ++row) {
+        for (int col = 0; col < glyph.width; ++col) {
+          const int bit = row * glyph.width + col;
+          if (bitmap[bit / 8] & (0x80 >> (bit & 7)))
+            pixel(x + glyph.left + col, y + font.ascender - glyph.top + row, color);
+        }
+      }
+      x += (glyph.advanceX + 8) >> 4;
+    }
+  }
+
+  int fontWidth(const char* value, const EpdFontData& font) {
+    int width = 0;
+    while (value && *value) {
+      const unsigned char c = static_cast<unsigned char>(*value++);
+      if (c >= 0x20 && c <= 0x7e) width += (font.glyph[c - 0x20].advanceX + 8) >> 4;
+    }
+    return width;
   }
 
   void refresh() {
