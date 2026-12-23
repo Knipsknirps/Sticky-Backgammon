@@ -12,7 +12,7 @@ enum class Screen : uint8_t { Menu, Searching, Board, Result, Error };
 
 sticky::Display display;
 sticky::Touch touch;
-crossplay::Link link;
+crossplay::Link crossplayLink;
 Screen screen = Screen::Menu;
 backgammon::Game game{};
 crossplay::SharedGame shared{};
@@ -134,12 +134,12 @@ bool sendState(uint8_t exchange) {
   shared.game = game;
   shared.senderSeat = seat;
   shared.exchange = exchange;
-  if (!link.submit(shared)) return false;
+  if (!crossplayLink.submit(shared)) return false;
   return true;
 }
 
 void startNearby() {
-  if (!link.begin()) {
+  if (!crossplayLink.begin()) {
     screen = Screen::Error;
   } else {
     nearby = true;
@@ -163,24 +163,24 @@ bool synchronize(const crossplay::SharedGame& incoming) {
 }
 
 void handleLink() {
-  link.update();
-  if (link.searching()) screen = Screen::Searching;
-  if (link.ended()) {
-    link.leave();
+  crossplayLink.update();
+  if (crossplayLink.searching()) screen = Screen::Searching;
+  if (crossplayLink.ended()) {
+    crossplayLink.leave();
     nearby = false;
     syncActive = false;
     screen = Screen::Menu;
     dirty = true;
     return;
   }
-  if (link.matched() && screen == Screen::Searching) {
-    seat = link.goesFirst() ? backgammon::kWhite : backgammon::kBlack;
+  if (crossplayLink.matched() && screen == Screen::Searching) {
+    seat = crossplayLink.goesFirst() ? backgammon::kWhite : backgammon::kBlack;
     backgammon::start(game);
-    syncStage = link.goesFirst() ? crossplay::SyncStage::Answer : crossplay::SyncStage::Offer;
+    syncStage = crossplayLink.goesFirst() ? crossplay::SyncStage::Answer : crossplay::SyncStage::Offer;
     syncActive = true;
     syncStartedAt = millis();
     screen = Screen::Board;
-    if (link.goesFirst()) {
+    if (crossplayLink.goesFirst()) {
       do {
         shared = {};
         for (uint8_t& byte : shared.id) byte = static_cast<uint8_t>(esp_random());
@@ -197,10 +197,10 @@ void handleLink() {
     dirty = true;
   }
   crossplay::SharedGame arriving{};
-  if (link.takeIncoming(arriving)) {
+  if (crossplayLink.takeIncoming(arriving)) {
     if (syncActive) {
       if (!synchronize(arriving)) {
-        link.leave();
+        crossplayLink.leave();
         nearby = false;
         syncActive = false;
         screen = Screen::Error;
@@ -252,7 +252,7 @@ void tap(int x, int y) {
   }
   if (screen == Screen::Searching || screen == Screen::Error || screen == Screen::Result) {
     if (y > 340 && y < 440) {
-      if (nearby) link.leave();
+      if (nearby) crossplayLink.leave();
       nearby = false;
       screen = Screen::Menu;
       dirty = true;
@@ -260,9 +260,9 @@ void tap(int x, int y) {
     return;
   }
   if (screen != Screen::Board || backgammon::over(game)) return;
-  const bool yourTurn = nearby ? link.myTurn() : game.turn == seat;
+  const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
   if (x > 510 && y > 435) {
-    if (nearby) link.leave();
+    if (nearby) crossplayLink.leave();
     nearby = false;
     screen = Screen::Menu;
     dirty = true;
@@ -340,13 +340,13 @@ void setup() {
 void loop() {
   if (nearby) handleLink();
   if (digitalRead(6) == LOW && screen != Screen::Menu) {
-    if (nearby) link.leave();
+    if (nearby) crossplayLink.leave();
     nearby = false;
     screen = Screen::Menu;
     dirty = true;
   }
   if (screen == Screen::Board && syncActive && millis() - syncStartedAt >= 10000) {
-    link.leave();
+    crossplayLink.leave();
     nearby = false;
     syncActive = false;
     screen = Screen::Error;

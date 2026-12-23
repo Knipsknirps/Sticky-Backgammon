@@ -194,7 +194,8 @@ class Link {
 
   void sendHello() {
     static const uint8_t name[] = "Sticky";
-    const Address broadcast{{255, 255, 255, 255, 255, 255}};
+    Address broadcast{};
+    memset(broadcast.bytes, 0xFF, sizeof(broadcast.bytes));
     lastHello_ = millis();
     transmit(broadcast, kHello, 0, name, sizeof(name) - 1);
   }
