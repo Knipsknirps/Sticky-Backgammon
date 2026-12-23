@@ -58,6 +58,17 @@ inline void start(Game& game) {
 }
 
 inline bool over(const Game& game) { return game.outcome != Outcome::Running; }
+
+inline uint8_t score(const Game& game) {
+  if (!over(game)) return 0;
+  const bool whiteWon = game.outcome == Outcome::WhiteWins;
+  if ((whiteWon ? game.blackOff : game.whiteOff) > 0) return 1;
+  if ((whiteWon ? game.blackBar : game.whiteBar) > 0) return 3;
+  const int first = whiteWon ? 18 : 0;
+  for (int p = first; p < first + 6; ++p)
+    if (whiteWon ? game.point[p] < 0 : game.point[p] > 0) return 3;
+  return 2;
+}
 inline int onPoint(const Game& game, int point, uint8_t side) {
   const int value = game.point[point];
   return side == kWhite ? (value > 0 ? value : 0) : (value < 0 ? -value : 0);

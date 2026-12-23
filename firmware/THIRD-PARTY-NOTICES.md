@@ -2,13 +2,20 @@
 
 ## CrossPlay Backgammon
 
-The rules in `include/backgammon_core.h` and the CrossPlay Nearby wire format
+The rules in `include/backgammon_core.h` and `include/backgammon_flow.h`
 are based on Knipsknirps/crossplay-backgammon.
 
 ## Seeed reTerminal Sticky
 
 The SSD2677 controller initialization sequence in `include/sticky_display.h`
 is based on Seeed-Projects/OSHW-reTerminal-Sticky.
+
+## CrossPlay fonts
+
+The generated `include/fonts/toybox_*.h` assets use Jersey 25, Copyright 2023
+The Soft Type Project Authors, under the SIL Open Font License 1.1; see
+`licenses/OFL-Jersey25.txt`. `include/fonts/EpdFontData.h` is based on EPDiy
+and is licensed under LGPL-3.0; see `licenses/LGPL-3.0.txt`.
 
 ## MIT License
 

@@ -5,51 +5,52 @@
 #include <cstring>
 
 #include "backgammon_core.h"
-#include "crossplay_link.h"
+#include "backgammon_flow.h"
+#include "sticky_battery.h"
 #include "sticky_display.h"
+#include "sticky_power.h"
+#include "sticky_save.h"
+#include "sticky_sleep_image.h"
 
 namespace {
-enum class Screen : uint8_t { Menu, Searching, Board, Result, Error };
+enum class Screen : uint8_t { Menu, Difficulty, HowTo, Stats, ConfirmReset, Board, Result, Error };
 
 sticky::Display display;
 sticky::Touch touch;
-crossplay::Link crossplayLink;
+sticky::SaveStore store;
+sticky::Battery battery;
+sticky::PowerButton powerButton;
 Screen screen = Screen::Menu;
 backgammon::Game game{};
-crossplay::SharedGame shared{};
+sticky::StoredState stored{};
 uint8_t seat = backgammon::kWhite;
 int8_t picked = -2;
-bool nearby = false;
-bool syncActive = false;
-crossplay::SyncStage syncStage = crossplay::SyncStage::Offer;
-uint32_t syncStartedAt = 0;
+bool hasSavedGame = false;
+bool saveError = false;
+bool storageReady = true;
+bool resultRecorded = false;
+bool sleepError = false;
+bool batteryValid = false;
+uint8_t batteryPercent = 0;
+uint32_t lastBatteryRead = 0;
 uint32_t lastAiMove = 0;
+uint32_t passStartedAt = 0;
+bool passActive = false;
 bool dirty = true;
-
-constexpr int kBoardLeft = 54;
-constexpr int kBoardTop = 82;
-constexpr int kBoardWidth = 692;
-constexpr int kBoardHeight = 344;
-constexpr int kBarWidth = 44;
-constexpr int kPointWidth = (kBoardWidth - kBarWidth) / 12;
+backgammon::Difficulty difficulty = backgammon::Difficulty::Easy;
+backgammon::ComputerTurn computer;
+using namespace sticky;
 
 uint8_t die() { return static_cast<uint8_t>(esp_random() % 6 + 1); }
 
 void drawButton(int x, int y, int w, int h, const char* label) {
   display.rect(x, y, w, h);
-  display.text(x + 9, y + 9, label, 3);
-}
-
-int pointColumn(int point) { return point < 12 ? 11 - point : point - 12; }
-
-int pointX(int point) {
-  const int column = pointColumn(point);
-  return kBoardLeft + column * kPointWidth + (column >= 6 ? kBarWidth : 0);
+  display.fontText(x + 12, y + (h - toybox_20.advanceY) / 2, label, toybox_20);
 }
 
 void drawTriangle(int point) {
   const int x = pointX(point);
-  const bool upper = point >= 12;
+  const bool upper = point < 12;
   const int centerY = kBoardTop + kBoardHeight / 2;
   const int tipY = upper ? centerY - 1 : centerY;
   const int baseY = upper ? kBoardTop : kBoardTop + kBoardHeight - 1;
@@ -90,20 +91,69 @@ void frameRect(int x, int y, int width, int height, uint8_t color, int thickness
 
 void drawMenu() {
   display.clear();
-  display.text(52, 38, "STICKY BACKGAMMON", 6);
-  display.line(52, 88, 748, 88);
-  display.text(150, 142, "SEEED RETERMINAL", 4);
-  drawButton(155, 225, 210, 78, "SOLO");
-  drawButton(435, 225, 210, 78, "NEARBY");
-  display.text(85, 375, "WHITE MOVES UP THE POINTS", 3);
-  display.text(170, 410, "TAP TO SELECT AND MOVE", 3);
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "BACKGAMMON", toybox_30, sticky::kWhite);
+  if (hasSavedGame) drawButton(55, 120, 690, 70, "CONTINUE GAME");
+  drawButton(55, hasSavedGame ? 205 : 120, 690, 70, "PLAY");
+  drawButton(55, hasSavedGame ? 290 : 205, 690, 70, "HOW TO PLAY");
+  drawButton(55, hasSavedGame ? 375 : 290, 690, 70, "STATS");
+  if (saveError) display.fontText(55, 450, "SAVE FAILED", toybox_10);
+  if (sleepError) display.fontText(55, 450, "SLEEP FAILED", toybox_10);
+  char status[24];
+  if (batteryValid) snprintf(status, sizeof(status), "BATTERY %u%%", static_cast<unsigned>(batteryPercent));
+  else snprintf(status, sizeof(status), "BATTERY --");
+  display.fontText(745 - display.fontWidth(status, toybox_14), 452, status, toybox_14);
+}
+
+void drawStats() {
+  display.clear();
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "STATS", toybox_30, sticky::kWhite);
+  if (screen == Screen::ConfirmReset) {
+    display.fontText(55, 105, "RESET ALL STATS?", toybox_20);
+    drawButton(55, 205, 690, 70, "RESET");
+    drawButton(55, 290, 690, 70, "CANCEL");
+  } else {
+    char text[48];
+    snprintf(text, sizeof(text), "WON: %lu", static_cast<unsigned long>(stored.stats.won));
+    display.fontText(55, 85, text, toybox_20);
+    snprintf(text, sizeof(text), "LOST: %lu", static_cast<unsigned long>(stored.stats.lost));
+    display.fontText(55, 135, text, toybox_20);
+    snprintf(text, sizeof(text), "POINTS: %lu", static_cast<unsigned long>(stored.stats.points));
+    display.fontText(55, 185, text, toybox_20);
+    snprintf(text, sizeof(text), "CPU POINTS: %lu", static_cast<unsigned long>(stored.stats.opponentPoints));
+    display.fontText(55, 235, text, toybox_20);
+    drawButton(55, 310, 330, 60, "RESET");
+    drawButton(415, 310, 330, 60, "DONE");
+  }
+  if (saveError) display.fontText(55, 400, "SAVE FAILED", toybox_14);
+}
+
+void drawDifficulty() {
+  display.clear();
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "DIFFICULTY", toybox_30, sticky::kWhite);
+  drawButton(55, 120, 690, 70, "EASY");
+  drawButton(55, 205, 690, 70, "MEDIUM");
+  drawButton(55, 290, 690, 70, "HARD");
+}
+
+void drawHowTo() {
+  display.clear();
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "HOW TO PLAY", toybox_30, sticky::kWhite);
+  const char* lines[] = {"MOVE:", "Roll, then tap a checker and a marked point.",
+                         "White moves lower right; black upper right.", "HIT:",
+                         "Hit a lone enemy onto the bar; re-enter first.", "BEAR OFF:",
+                         "Bring all checkers home, then tap OFF."};
+  for (int i = 0; i < 7; ++i) display.fontText(36, 76 + i * 42, lines[i], toybox_20);
+  drawButton(36, 410, 728, 52, "DONE");
 }
 
 void drawBoard() {
   display.clear();
-  display.rect(kBoardLeft, 18, kBoardWidth, 38, sticky::kBlack, true);
-  display.text(kBoardLeft + 16, 27, "BACKGAMMON", 4, sticky::kWhite);
-  display.text(nearby ? 603 : 619, 31, nearby ? "NEARBY" : "SOLO", 2, sticky::kWhite);
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "BACKGAMMON", toybox_30, sticky::kWhite);
 
   for (int p = 0; p < 24; ++p) drawTriangle(p);
   const int barX = kBoardLeft + (kBoardWidth - kBarWidth) / 2;
@@ -114,7 +164,7 @@ void drawBoard() {
 
   for (int p = 0; p < 24; ++p) {
     const int count = abs(game.point[p]);
-    const bool upper = p >= 12;
+    const bool upper = p < 12;
     const int spacing = count > 5 ? 136 / (count - 1) : 30;
     for (int n = 0; n < count; ++n) {
       const int cy = upper ? kBoardTop + 18 + n * spacing
@@ -134,16 +184,16 @@ void drawBoard() {
 
   const int offY = kBoardTop + kBoardHeight / 2 - 16;
   display.rect(kBoardLeft + kBoardWidth, offY, 54, 28);
-  display.text(kBoardLeft + kBoardWidth + 10, offY + 7, "OFF", 2);
+  display.fontText(kBoardLeft + kBoardWidth + 3, offY + 2, "OFF", toybox_10);
 
   if (picked >= backgammon::kFromBar) {
-    int x = barX - kBarWidth / 2;
+    int x = barX;
     int y = kBoardTop;
     int width = kBarWidth;
     int height = kBoardHeight;
     if (picked >= 0) {
       x = pointX(picked);
-      y = picked >= 12 ? kBoardTop : kBoardTop + kBoardHeight / 2;
+      y = picked < 12 ? kBoardTop : kBoardTop + kBoardHeight / 2;
       width = kPointWidth;
       height = kBoardHeight / 2;
     }
@@ -157,7 +207,7 @@ void drawBoard() {
         frameRect(kBoardLeft + kBoardWidth, offY, 54, 28, sticky::kBlack, 2);
       } else {
         const int dest = moves[i].to;
-        const int cy = dest >= 12 ? kBoardTop + kBoardHeight / 2 - 18
+        const int cy = dest < 12 ? kBoardTop + kBoardHeight / 2 - 18
                                   : kBoardTop + kBoardHeight / 2 + 18;
         display.circle(pointX(dest) + kPointWidth / 2, cy, 9, sticky::kWhite, true);
         display.circle(pointX(dest) + kPointWidth / 2, cy, 6, sticky::kBlack, true);
@@ -165,12 +215,29 @@ void drawBoard() {
     }
   }
 
+  if (computer.active() && computer.destination() >= 0 &&
+      computer.destination() < backgammon::kPoints) {
+    const int dest = computer.destination();
+    const int y = dest < 12 ? kBoardTop : kBoardTop + kBoardHeight / 2;
+    frameRect(pointX(dest), y, kPointWidth, kBoardHeight / 2, sticky::kWhite, 5);
+    frameRect(pointX(dest), y, kPointWidth, kBoardHeight / 2, sticky::kBlack, 2);
+  }
+
   char status[40];
-  const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
+  const bool yourTurn = game.turn == seat && !computer.active();
   if (backgammon::over(game)) {
     snprintf(status, sizeof(status), "GAME OVER");
+  } else if (saveError) {
+    snprintf(status, sizeof(status), "SAVE FAILED");
+  } else if (passActive) {
+    snprintf(status, sizeof(status), "YOU PASS: %d %d", game.dice[0], game.dice[1]);
+  } else if (computer.passed()) {
+    snprintf(status, sizeof(status), "CPU PASSES: %d %d", computer.dieA(), computer.dieB());
   } else if (!yourTurn) {
-    snprintf(status, sizeof(status), nearby ? "OPPONENT TURN" : "CPU TURN");
+    int used = snprintf(status, sizeof(status), "CPU DICE");
+    for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
+      used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
+    if (!game.diceCount) snprintf(status, sizeof(status), "CPU TURN");
   } else if (!game.diceCount) {
     snprintf(status, sizeof(status), "YOUR TURN: ROLL");
   } else {
@@ -178,17 +245,30 @@ void drawBoard() {
     for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
       used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
   }
-  const int statusX = 400 - static_cast<int>(strlen(status)) * 12;
-  display.text(statusX, 442, status, 3);
+  const bool canRoll = !backgammon::over(game) && !passActive && yourTurn && !game.diceCount;
+  const EpdFontData& statusFont = game.diceCount || !yourTurn ? toybox_20 : toybox_10;
+  const int statusWidth = display.fontWidth(status, statusFont);
+  const int statusX = canRoll ? 430 - statusWidth / 2 : 730 - statusWidth;
+  display.fontText(statusX, 430, status, statusFont);
   char off[20];
-  snprintf(off, sizeof(off), "OFF %d/%d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
-  display.text(kBoardLeft, 442, off, 3);
-  if (!backgammon::over(game) && yourTurn && !game.diceCount) drawButton(642, 433, 82, 38, "ROLL");
-  display.text(nearby ? 729 : 725, 444, "MENU", 2);
+  snprintf(off, sizeof(off), "OFF %d / %d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
+  display.fontText(kBoardLeft, 429, off, toybox_20);
+  if (canRoll) {
+    display.rect(660, 426, 120, 40, sticky::kBlack, true);
+    display.fontText(660 + (120 - display.fontWidth("ROLL", toybox_14)) / 2,
+                     426 + (40 - toybox_14.advanceY) / 2, "ROLL", toybox_14, sticky::kWhite);
+  }
   if (backgammon::over(game)) {
-    display.rect(230, 170, 340, 90, sticky::kWhite, true);
-    display.rect(230, 170, 340, 90);
-    display.text(275, 190, game.outcome == backgammon::Outcome::WhiteWins ? "WHITE WINS" : "BLACK WINS", 4);
+    display.rect(0, 70, 800, 410, sticky::kWhite, true);
+    const char* result = game.outcome == backgammon::Outcome::WhiteWins ? "YOU WIN" : "THEY WIN";
+    display.fontText((800 - display.fontWidth(result, toybox_30)) / 2, 150, result, toybox_30);
+    char points[24];
+    snprintf(points, sizeof(points), "%u POINT%s", static_cast<unsigned>(backgammon::score(game)),
+             backgammon::score(game) == 1 ? "" : "S");
+    display.fontText((800 - display.fontWidth(points, toybox_20)) / 2, 230, points, toybox_20);
+    drawButton(36, 340, 728, 52, "AGAIN");
+    drawButton(36, 404, 728, 52, "DONE");
+    if (saveError) display.fontText(36, 290, "SAVE FAILED", toybox_14);
   }
 }
 
@@ -196,123 +276,74 @@ void draw() {
   if (!dirty) return;
   dirty = false;
   if (screen == Screen::Menu) drawMenu();
+  else if (screen == Screen::Stats || screen == Screen::ConfirmReset) drawStats();
+  else if (screen == Screen::Difficulty) drawDifficulty();
+  else if (screen == Screen::HowTo) drawHowTo();
   else if (screen == Screen::Board || screen == Screen::Result) drawBoard();
   else {
     display.clear();
-    display.text(90, 130, screen == Screen::Searching ? "SEARCHING FOR PLAYER" : "FIRMWARE ERROR", 5);
-    display.text(100, 230, screen == Screen::Searching ? "OPEN CROSSPLAY NEARBY" : "CHECK DISPLAY AND TOUCH", 3);
+    display.fontText(90, 130, "FIRMWARE ERROR", toybox_20);
+    display.fontText(100, 230, "CHECK DISPLAY AND TOUCH", toybox_20);
     drawButton(310, 355, 180, 60, "MENU");
   }
   display.refresh();
 }
 
+void persistGame() {
+  if (!storageReady) {
+    saveError = true;
+    Serial.println("Backgammon storage unavailable");
+    return;
+  }
+  sticky::StoredState next = stored;
+  if (backgammon::over(game)) {
+    if (resultRecorded) return;
+    const uint32_t points = backgammon::score(game);
+    const bool won = game.outcome == backgammon::Outcome::WhiteWins;
+    uint32_t& games = won ? next.stats.won : next.stats.lost;
+    uint32_t& total = won ? next.stats.points : next.stats.opponentPoints;
+    if (games == UINT32_MAX || total > UINT32_MAX - points) {
+      saveError = true;
+      Serial.println("Backgammon statistics overflow");
+      return;
+    }
+    ++games;
+    total += points;
+    next.hasGame = 0;
+  } else {
+    next.saved = {1, game, difficulty};
+    next.hasGame = 1;
+  }
+  saveError = !store.save(next);
+  if (!saveError) {
+    stored = next;
+    hasSavedGame = stored.hasGame;
+    resultRecorded = backgammon::over(game);
+  }
+  if (saveError) {
+    hasSavedGame = false;
+    Serial.println("Backgammon save failed");
+  }
+}
+
 void startSolo() {
-  nearby = false;
-  syncActive = false;
   seat = backgammon::kWhite;
   picked = -2;
+  computer.reset();
+  passActive = false;
+  resultRecorded = false;
   backgammon::start(game);
   uint8_t white, black;
   do { white = die(); black = die(); } while (white == black);
   backgammon::openingRoll(game, white, black);
+  persistGame();
   screen = Screen::Board;
   dirty = true;
 }
 
-bool sendState(uint8_t exchange) {
-  shared.game = game;
-  shared.senderSeat = seat;
-  shared.exchange = exchange;
-  if (!crossplayLink.submit(shared)) return false;
-  return true;
-}
-
-void startNearby() {
-  if (!crossplayLink.begin()) {
-    screen = Screen::Error;
-  } else {
-    nearby = true;
-    syncActive = false;
-    picked = -2;
-    screen = Screen::Searching;
-  }
-  dirty = true;
-}
-
-bool synchronize(const crossplay::SharedGame& incoming) {
-  const crossplay::SyncAction action = crossplay::synchronize(shared, incoming, seat, false, syncStage);
-  if (action == crossplay::SyncAction::Reject) return false;
-  game = shared.game;
-  if (action == crossplay::SyncAction::SendAnswer && !sendState(crossplay::kAnswer)) return false;
-  if (action == crossplay::SyncAction::SendLive && !sendState(crossplay::kLive)) return false;
-  if (action == crossplay::SyncAction::SendReady && !sendState(crossplay::kReady)) return false;
-  if (syncStage == crossplay::SyncStage::Done) syncActive = false;
-  dirty = true;
-  return true;
-}
-
-void handleLink() {
-  crossplayLink.update();
-  if (crossplayLink.searching()) screen = Screen::Searching;
-  if (crossplayLink.ended()) {
-    crossplayLink.leave();
-    nearby = false;
-    syncActive = false;
-    screen = Screen::Menu;
-    dirty = true;
-    return;
-  }
-  if (crossplayLink.matched() && screen == Screen::Searching) {
-    seat = crossplayLink.goesFirst() ? backgammon::kWhite : backgammon::kBlack;
-    backgammon::start(game);
-    syncStage = crossplayLink.goesFirst() ? crossplay::SyncStage::Answer : crossplay::SyncStage::Offer;
-    syncActive = true;
-    syncStartedAt = millis();
-    screen = Screen::Board;
-    if (crossplayLink.goesFirst()) {
-      do {
-        shared = {};
-        for (uint8_t& byte : shared.id) byte = static_cast<uint8_t>(esp_random());
-        shared.id[0] |= 1;
-        shared.whiteDie = die();
-        shared.blackDie = die();
-      } while (shared.whiteDie == shared.blackDie);
-      backgammon::openingRoll(game, shared.whiteDie, shared.blackDie);
-      shared.game = game;
-      shared.exchange = crossplay::kOffer;
-      shared.senderSeat = seat;
-      sendState(crossplay::kOffer);
-    }
-    dirty = true;
-  }
-  crossplay::SharedGame arriving{};
-  if (crossplayLink.takeIncoming(arriving)) {
-    if (syncActive) {
-      if (!synchronize(arriving)) {
-        crossplayLink.leave();
-        nearby = false;
-        syncActive = false;
-        screen = Screen::Error;
-      }
-    } else if (crossplay::validShared(arriving) && arriving.exchange == crossplay::kLive &&
-               !memcmp(shared.id, arriving.id, sizeof(shared.id)) &&
-               crossplay::revision(arriving) > crossplay::revision(shared) && arriving.senderSeat != seat &&
-               (backgammon::over(arriving.game) || arriving.game.turn == seat)) {
-      shared = arriving;
-      game = arriving.game;
-      picked = -2;
-      if (backgammon::over(game)) screen = Screen::Result;
-      dirty = true;
-    }
-  }
-}
-
 void finishMove() {
   picked = -2;
-  if (nearby) {
-    crossplay::advanceRevision(shared);
-    if (game.turn != seat || backgammon::over(game)) sendState(crossplay::kLive);
-  }
+  persistGame();
   if (backgammon::over(game)) screen = Screen::Result;
   dirty = true;
 }
@@ -324,68 +355,107 @@ bool isLegalSource(int point) {
   return false;
 }
 
-int pointAt(int x, int y) {
-  if (x >= kBoardLeft + kBoardWidth && x < sticky::kWidth && y >= kBoardTop &&
-      y < kBoardTop + kBoardHeight)
-    return backgammon::kBearOff;
-  if (x < kBoardLeft || x >= kBoardLeft + kBoardWidth || y < kBoardTop ||
-      y >= kBoardTop + kBoardHeight)
-    return -2;
-  const int barLeft = kBoardLeft + (kBoardWidth - kBarWidth) / 2;
-  if (x >= barLeft && x < barLeft + kBarWidth) return backgammon::kFromBar;
-  int column = 0;
-  if (x < barLeft) {
-    column = (x - kBoardLeft) / kPointWidth;
-  } else {
-    column = 6 + (x - barLeft - kBarWidth) / kPointWidth;
-  }
-  return y < kBoardTop + kBoardHeight / 2 ? 12 + column : 11 - column;
-}
-
 void tap(int x, int y) {
   if (screen == Screen::Menu) {
-    if (y > 210 && y < 320 && x > 130 && x < 390) startSolo();
-    else if (y > 210 && y < 320 && x > 410 && x < 670) startNearby();
+    if (x < 55 || x >= 745) return;
+    if (hasSavedGame && y >= 120 && y < 190) {
+      game = stored.saved.game;
+      difficulty = stored.saved.difficulty;
+      seat = backgammon::kWhite;
+      picked = -2;
+      computer.reset();
+      passActive = false;
+      resultRecorded = false;
+      screen = Screen::Board;
+    }
+    else if (y >= (hasSavedGame ? 205 : 120) && y < (hasSavedGame ? 275 : 190)) screen = Screen::Difficulty;
+    else if (y >= (hasSavedGame ? 290 : 205) && y < (hasSavedGame ? 360 : 275)) screen = Screen::HowTo;
+    else if (y >= (hasSavedGame ? 375 : 290) && y < (hasSavedGame ? 445 : 360)) screen = Screen::Stats;
+    else return;
     dirty = true;
     return;
   }
-  if (screen == Screen::Searching || screen == Screen::Error || screen == Screen::Result) {
+  if (screen == Screen::Stats) {
+    if (y < 310 || y >= 370) return;
+    if (x >= 55 && x < 385) screen = Screen::ConfirmReset;
+    else if (x >= 415 && x < 745) screen = Screen::Menu;
+    else return;
+    dirty = true;
+    return;
+  }
+  if (screen == Screen::ConfirmReset) {
+    if (x < 55 || x >= 745) return;
+    if (y >= 205 && y < 275) {
+      sticky::StoredState next = stored;
+      next.stats = {};
+      if (!storageReady || !store.save(next)) {
+        saveError = true;
+        Serial.println("Backgammon statistics reset failed");
+      } else {
+        stored = next;
+        saveError = false;
+        screen = Screen::Stats;
+      }
+    } else if (y >= 290 && y < 360) screen = Screen::Stats;
+    else return;
+    dirty = true;
+    return;
+  }
+  if (screen == Screen::Difficulty) {
+    if (x < 55 || x >= 745) return;
+    if (y >= 120 && y < 190) difficulty = backgammon::Difficulty::Easy;
+    else if (y >= 205 && y < 275) difficulty = backgammon::Difficulty::Medium;
+    else if (y >= 290 && y < 360) difficulty = backgammon::Difficulty::Hard;
+    else return;
+    startSolo();
+    return;
+  }
+  if (screen == Screen::HowTo) {
+    if (x >= 36 && x < 764 && y >= 410 && y < 462) {
+      screen = Screen::Menu;
+      dirty = true;
+    }
+    return;
+  }
+  if (screen == Screen::Result) {
+    if (saveError) {
+      persistGame();
+      dirty = true;
+      if (saveError) return;
+    }
+    if (x >= 36 && x < 764 && y >= 340 && y < 392) screen = Screen::Difficulty;
+    else if (x >= 36 && x < 764 && y >= 404 && y < 456) screen = Screen::Menu;
+    else return;
+    dirty = true;
+    return;
+  }
+  if (screen == Screen::Error) {
     if (y > 340 && y < 440) {
-      if (nearby) crossplayLink.leave();
-      nearby = false;
       screen = Screen::Menu;
       dirty = true;
     }
     return;
   }
   if (screen != Screen::Board || backgammon::over(game)) return;
-  const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
-  if (x >= 725 && y > 432) {
-    if (nearby) crossplayLink.leave();
-    nearby = false;
-    screen = Screen::Menu;
-    dirty = true;
-    return;
-  }
+  if (computer.active() || passActive) return;
+  const bool yourTurn = game.turn == seat;
   if (!yourTurn) return;
-  if (x > 640 && x < 725 && y > 432 && game.diceCount == 0) {
-    const uint8_t beforeTurn = game.turn;
+  if (x >= 660 && x < 780 && y >= 426 && y < 466 && game.diceCount == 0) {
     backgammon::roll(game, die(), die());
-    if (nearby) crossplay::advanceRevision(shared);
-    if (game.turn != beforeTurn && nearby) sendState(crossplay::kLive);
+    if (backgammon::blockedRoll(game)) {
+      passActive = true;
+      passStartedAt = millis();
+    }
+    persistGame();
     dirty = true;
     return;
   }
-  int point = -2;
-  if (x > 365 && x < 435 && y > 200 && y < 300)
-    point = backgammon::kFromBar;
-  else if (x > 680 && x < 760 && y > 238 && y < 264)
-    point = backgammon::kBearOff;
-  else
-    point = pointAt(x, y);
+  const int point = sticky::pointAt(x, y);
   if (picked == -2) {
-    if (isLegalSource(point)) picked = static_cast<int8_t>(point);
-    dirty = true;
+    if (isLegalSource(point)) {
+      picked = static_cast<int8_t>(point);
+      dirty = true;
+    }
     return;
   }
   backgammon::Move available[backgammon::kMaxMoves];
@@ -396,26 +466,63 @@ void tap(int x, int y) {
       return;
     }
   }
-  if (isLegalSource(point)) picked = static_cast<int8_t>(point);
-  else picked = -2;
-  dirty = true;
+  const int8_t next = isLegalSource(point) ? static_cast<int8_t>(point) : -2;
+  if (next != picked) {
+    picked = next;
+    dirty = true;
+  }
 }
 
 void computerTurn() {
-  if (nearby || screen != Screen::Board || game.turn == seat || backgammon::over(game)) return;
-  if (millis() - lastAiMove < 650) return;
+  if (screen != Screen::Board || (!computer.active() && game.turn == seat) || backgammon::over(game)) return;
+  if (millis() - lastAiMove < 1200) return;
   lastAiMove = millis();
-  if (!game.diceCount) {
-    backgammon::roll(game, die(), die());
+  const bool starting = !computer.active();
+  const backgammon::Game before = game;
+  const auto step = computer.advance(game, starting ? die() : 0, starting ? die() : 0, difficulty);
+  if (memcmp(&before, &game, sizeof(game)) != 0) persistGame();
+  picked = static_cast<int8_t>(computer.selected());
+  if (step == backgammon::ComputerTurn::Step::Error) {
+    Serial.println("Computer could not play selected move");
+    screen = Screen::Error;
+  } else if (backgammon::over(game)) {
+    screen = Screen::Result;
+  }
+  dirty = true;
+}
+
+void readBattery() {
+  uint8_t percent = 0;
+  const bool valid = battery.percent(percent);
+  if (valid != batteryValid || (valid && percent != batteryPercent)) dirty = true;
+  batteryValid = valid;
+  if (valid) batteryPercent = percent;
+  lastBatteryRead = millis();
+}
+
+void sleepNow() {
+  if (screen == Screen::Board || (screen == Screen::Result && saveError)) {
+    persistGame();
+    if (saveError) {
+      dirty = true;
+      return;
+    }
+  }
+  if (!sticky::drawSleepImage(display)) {
+    sleepError = true;
+    screen = Screen::Menu;
     dirty = true;
     return;
   }
-  backgammon::Move options[backgammon::kMaxMoves];
-  const int count = backgammon::moves(game, options);
-  if (!count) return;
-  const int choice = esp_random() % count;
-  if (backgammon::play(game, options[choice])) {
-    if (backgammon::over(game)) screen = Screen::Result;
+  display.refresh(true);
+  if (!sticky::enterDeepSleep()) {
+    sleepError = true;
+    if (!touch.begin()) {
+      Serial.println("Touch restart after sleep failure failed");
+      screen = Screen::Error;
+    } else {
+      screen = Screen::Menu;
+    }
     dirty = true;
   }
 }
@@ -423,45 +530,69 @@ void computerTurn() {
 
 void setup() {
   Serial.begin(115200);
+  const bool holdsReleased = sticky::releasePowerHolds();
+  sticky::powerLatchOn();
+  if (!holdsReleased) Serial.println("Could not release power holds");
+  pinMode(sticky::kPowerButton, INPUT_PULLUP);
+  if (!sticky::confirmWake()) {
+    if (!sticky::enterDeepSleep()) sleepError = true;
+  }
   randomSeed(esp_random());
   pinMode(4, INPUT_PULLUP);
   pinMode(5, INPUT_PULLUP);
   pinMode(6, INPUT_PULLUP);
+  battery.begin();
   if (!display.begin() || !touch.begin()) {
     screen = Screen::Error;
     dirty = true;
     return;
   }
+  stored = {};
+  const auto loaded = store.load(stored);
+  storageReady = loaded != sticky::LoadResult::Error;
+  hasSavedGame = loaded == sticky::LoadResult::Loaded && stored.hasGame;
+  saveError = loaded == sticky::LoadResult::Error;
+  if (saveError) Serial.println("Backgammon save could not be read");
   screen = Screen::Menu;
+  readBattery();
   dirty = true;
 }
 
 void loop() {
-  if (nearby) handleLink();
-  if (digitalRead(6) == LOW && screen != Screen::Menu) {
-    if (nearby) crossplayLink.leave();
-    nearby = false;
-    screen = Screen::Menu;
-    dirty = true;
-  }
-  if (screen == Screen::Board && syncActive && millis() - syncStartedAt >= 10000) {
-    crossplayLink.leave();
-    nearby = false;
-    syncActive = false;
-    screen = Screen::Error;
-    dirty = true;
-  }
-  if (screen == Screen::Board && syncActive) {
+  if (powerButton.released()) {
+    sleepNow();
     draw();
-    delay(20);
+    delay(25);
     return;
   }
-  if (screen == Screen::Board && !nearby && game.turn != seat) computerTurn();
+  if (screen == Screen::Menu && millis() - lastBatteryRead >= 60000) readBattery();
+  if (passActive && millis() - passStartedAt >= 1800) {
+    passActive = false;
+    dirty = true;
+  }
+  if (screen == Screen::Board && !passActive && (computer.active() || game.turn != seat)) computerTurn();
   uint16_t x = 0, y = 0;
-  if (touch.read(x, y)) tap(x, y);
-  if (digitalRead(4) == LOW && screen == Screen::Menu) startSolo();
+  const TouchEvent event = touch.read(x, y);
+  if (event == TouchEvent::Tap) tap(x, y);
+  else if (event == TouchEvent::Back && screen != Screen::Menu) {
+    if (screen == Screen::Result && saveError) {
+      persistGame();
+      dirty = true;
+      if (saveError) {
+        draw();
+        delay(25);
+        return;
+      }
+    }
+    if (screen == Screen::Board && saveError) persistGame();
+    computer.reset();
+    picked = -2;
+    passActive = false;
+    screen = screen == Screen::ConfirmReset ? Screen::Stats : Screen::Menu;
+    dirty = true;
+  }
   if (digitalRead(5) == LOW && screen == Screen::Board && game.diceCount == 0 && game.turn == seat)
-    tap(350, 450);
+    tap(680, 450);
   draw();
   delay(25);
 }

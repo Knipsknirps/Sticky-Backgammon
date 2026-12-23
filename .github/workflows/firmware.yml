@@ -20,10 +20,10 @@ jobs:
       - name: Test game and protocol
         run: ./firmware/tests/run.sh
       - name: Build flash images
-        run: ./firmware/build.sh ssd1677
+        run: ./firmware/build.sh
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sticky-backgammon-firmware
-          path: firmware/bin/*.bin
+          path: firmware/bin/sticky_backgammon.bin
           if-no-files-found: error
           retention-days: 30
