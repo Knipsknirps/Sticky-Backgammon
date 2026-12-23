@@ -6,8 +6,11 @@
 
 #include "backgammon_core.h"
 #include "backgammon_flow.h"
+#include "sticky_battery.h"
 #include "sticky_display.h"
+#include "sticky_power.h"
 #include "sticky_save.h"
+#include "sticky_sleep_image.h"
 
 namespace {
 enum class Screen : uint8_t { Menu, Difficulty, HowTo, Stats, ConfirmReset, Board, Result, Error };
@@ -15,6 +18,8 @@ enum class Screen : uint8_t { Menu, Difficulty, HowTo, Stats, ConfirmReset, Boar
 sticky::Display display;
 sticky::Touch touch;
 sticky::SaveStore store;
+sticky::Battery battery;
+sticky::PowerButton powerButton;
 Screen screen = Screen::Menu;
 backgammon::Game game{};
 sticky::StoredState stored{};
@@ -24,6 +29,10 @@ bool hasSavedGame = false;
 bool saveError = false;
 bool storageReady = true;
 bool resultRecorded = false;
+bool sleepError = false;
+bool batteryValid = false;
+uint8_t batteryPercent = 0;
+uint32_t lastBatteryRead = 0;
 uint32_t lastAiMove = 0;
 uint32_t passStartedAt = 0;
 bool passActive = false;
@@ -89,6 +98,11 @@ void drawMenu() {
   drawButton(55, hasSavedGame ? 290 : 205, 690, 70, "HOW TO PLAY");
   drawButton(55, hasSavedGame ? 375 : 290, 690, 70, "STATS");
   if (saveError) display.fontText(55, 450, "SAVE FAILED", toybox_10);
+  if (sleepError) display.fontText(55, 450, "SLEEP FAILED", toybox_10);
+  char status[24];
+  if (batteryValid) snprintf(status, sizeof(status), "BATTERY %u%%", static_cast<unsigned>(batteryPercent));
+  else snprintf(status, sizeof(status), "BATTERY --");
+  display.fontText(745 - display.fontWidth(status, toybox_14), 452, status, toybox_14);
 }
 
 void drawStats() {
@@ -476,14 +490,58 @@ void computerTurn() {
   }
   dirty = true;
 }
+
+void readBattery() {
+  uint8_t percent = 0;
+  const bool valid = battery.percent(percent);
+  if (valid != batteryValid || (valid && percent != batteryPercent)) dirty = true;
+  batteryValid = valid;
+  if (valid) batteryPercent = percent;
+  lastBatteryRead = millis();
+}
+
+void sleepNow() {
+  if (screen == Screen::Board || (screen == Screen::Result && saveError)) {
+    persistGame();
+    if (saveError) {
+      dirty = true;
+      return;
+    }
+  }
+  if (!sticky::drawSleepImage(display)) {
+    sleepError = true;
+    screen = Screen::Menu;
+    dirty = true;
+    return;
+  }
+  display.refresh(true);
+  if (!sticky::enterDeepSleep()) {
+    sleepError = true;
+    if (!touch.begin()) {
+      Serial.println("Touch restart after sleep failure failed");
+      screen = Screen::Error;
+    } else {
+      screen = Screen::Menu;
+    }
+    dirty = true;
+  }
+}
 }  // namespace
 
 void setup() {
   Serial.begin(115200);
+  const bool holdsReleased = sticky::releasePowerHolds();
+  sticky::powerLatchOn();
+  if (!holdsReleased) Serial.println("Could not release power holds");
+  pinMode(sticky::kPowerButton, INPUT_PULLUP);
+  if (!sticky::confirmWake()) {
+    if (!sticky::enterDeepSleep()) sleepError = true;
+  }
   randomSeed(esp_random());
   pinMode(4, INPUT_PULLUP);
   pinMode(5, INPUT_PULLUP);
   pinMode(6, INPUT_PULLUP);
+  battery.begin();
   if (!display.begin() || !touch.begin()) {
     screen = Screen::Error;
     dirty = true;
@@ -496,10 +554,18 @@ void setup() {
   saveError = loaded == sticky::LoadResult::Error;
   if (saveError) Serial.println("Backgammon save could not be read");
   screen = Screen::Menu;
+  readBattery();
   dirty = true;
 }
 
 void loop() {
+  if (powerButton.released()) {
+    sleepNow();
+    draw();
+    delay(25);
+    return;
+  }
+  if (screen == Screen::Menu && millis() - lastBatteryRead >= 60000) readBattery();
   if (passActive && millis() - passStartedAt >= 1800) {
     passActive = false;
     dirty = true;
@@ -523,10 +589,6 @@ void loop() {
     picked = -2;
     passActive = false;
     screen = screen == Screen::ConfirmReset ? Screen::Stats : Screen::Menu;
-    dirty = true;
-  }
-  if (digitalRead(4) == LOW && screen == Screen::Menu) {
-    screen = Screen::Difficulty;
     dirty = true;
   }
   if (digitalRead(5) == LOW && screen == Screen::Board && game.diceCount == 0 && game.turn == seat)

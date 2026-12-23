@@ -49,6 +49,29 @@ bool blackPixel(int x, int y) {
   return (sim::frame[index] & (1u << (x & 7))) == 0;
 }
 
+void pressPower() {
+  sim::buttonDown[0] = true;
+  loop();
+  sim::now += 60;
+  loop();
+  sim::buttonDown[0] = false;
+  loop();
+  sim::now += 60;
+  loop();
+}
+
+void checkSleepImage() {
+  const uint8_t* bmp = sticky_orb_start;
+  const bool indexOneWhite = bmp[58] + bmp[59] + bmp[60] > bmp[54] + bmp[55] + bmp[56];
+  for (int y = 0; y < 800; ++y) {
+    const uint8_t* row = bmp + 62 + (799 - y) * 60;
+    for (int x = 0; x < 480; ++x) {
+      const bool bit = (row[x / 8] & (0x80 >> (x & 7))) != 0;
+      assert(blackPixel(799 - y, x) == (bit != indexOneWhite));
+    }
+  }
+}
+
 void checkDiceTextPosition() {
   assert(screen == Screen::Board && game.diceCount > 0);
   const int width = display.fontWidth("DICE", toybox_20);
@@ -81,6 +104,17 @@ int main() {
   for (size_t i = 1; i < 100; ++i) assert(sim::refreshModes[i] == 0xFF);
   display.refresh();
   assert(sim::refreshModes[100] == 0xF7);
+  assert(batteryValid && batteryPercent == 75);
+  sim::batteryFailure = true;
+  readBattery();
+  assert(!batteryValid);
+  sim::batteryFailure = false;
+  sim::batteryPercent = 101;
+  readBattery();
+  assert(!batteryValid);
+  sim::batteryPercent = 42;
+  readBattery();
+  assert(batteryValid && batteryPercent == 42);
   tapScreen(400, 240);
   assert(screen == Screen::HowTo);
   swipeBack();
@@ -91,6 +125,43 @@ int main() {
   assert(screen == Screen::Board);
   assert(hasSavedGame && sim::preferences.count("state"));
   const auto opening = game;
+  sim::storageFailure = true;
+  pressPower();
+  assert(screen == Screen::Board && saveError && !sim::deepSleep);
+  sim::storageFailure = false;
+  try {
+    pressPower();
+    assert(false && "sleep must not return");
+  } catch (const SimDeepSleep&) {}
+  assert(sim::deepSleep && !saveError && stored.hasGame &&
+         std::memcmp(&opening, &stored.saved.game, sizeof(game)) == 0);
+  assert(sim::refreshModes.back() == 0xF7);
+  checkSleepImage();
+  const size_t refreshCount = sim::refreshModes.size();
+  sim::deepSleep = false;
+  sim::wakeCause = ESP_SLEEP_WAKEUP_EXT1;
+  sim::buttonDown[0] = true;
+  sim::buttonReleaseAt = sim::now + 200;
+  try {
+    setup();
+    assert(false && "short wake press must return to sleep");
+  } catch (const SimDeepSleep&) {}
+  assert(sim::deepSleep && sim::refreshModes.size() == refreshCount);
+  sim::deepSleep = false;
+  sim::buttonDown[0] = true;
+  sim::buttonReleaseAt = sim::now + sticky::kWakeHoldMs + 100;
+  setup();
+  assert(!sim::deepSleep && screen == Screen::Menu && hasSavedGame);
+  sim::wakeCause = 0;
+  tapScreen(400, 155);
+  assert(screen == Screen::Board && std::memcmp(&opening, &game, sizeof(game)) == 0);
+  sim::sleepFailure = true;
+  pressPower();
+  assert(!sim::deepSleep && sleepError && screen == Screen::Menu && hasSavedGame);
+  sim::sleepFailure = false;
+  sleepError = false;
+  tapScreen(400, 155);
+  assert(screen == Screen::Board && std::memcmp(&opening, &game, sizeof(game)) == 0);
   swipeBack();
   assert(screen == Screen::Menu && hasSavedGame);
   tapScreen(400, 410);
@@ -105,13 +176,32 @@ int main() {
 
   int rolls = 0, movesPlayed = 0, computerSteps = 0;
   bool checkedDice = false, leftMove = false, rightMove = false, interrupted = false, rebooted = false;
-  bool computerRebooted = false;
+  bool computerRebooted = false, computerSlept = false;
   for (int iterations = 0; iterations < 3000 && !backgammon::over(game); ++iterations) {
     assert(screen == Screen::Board);
     if (game.turn != seat || computer.active()) {
       sim::now += 1200;
       loop();
       ++computerSteps;
+      if (!computerSlept && computer.active() && game.turn != seat && game.diceCount > 0) {
+        const auto before = game;
+        lastAiMove = sim::now;
+        try {
+          pressPower();
+          assert(false && "sleep must not return");
+        } catch (const SimDeepSleep&) {}
+        assert(sim::deepSleep && std::memcmp(&before, &stored.saved.game, sizeof(game)) == 0);
+        sim::deepSleep = false;
+        sim::wakeCause = ESP_SLEEP_WAKEUP_EXT1;
+        sim::buttonDown[0] = true;
+        sim::buttonReleaseAt = sim::now + sticky::kWakeHoldMs + 100;
+        setup();
+        sim::wakeCause = 0;
+        lastAiMove = sim::now;
+        tapScreen(400, 155);
+        assert(screen == Screen::Board && std::memcmp(&before, &game, sizeof(game)) == 0);
+        computerSlept = true;
+      }
       if (!computerRebooted && computer.active() && game.turn != seat && game.diceCount > 0) {
         const auto before = game;
         computer.reset();
@@ -182,7 +272,7 @@ int main() {
     }
   }
   assert(backgammon::over(game) && screen == Screen::Result);
-  assert(checkedDice && leftMove && rightMove && interrupted && rebooted && computerRebooted &&
+  assert(checkedDice && leftMove && rightMove && interrupted && rebooted && computerRebooted && computerSlept &&
          rolls > 0 && movesPlayed > 0 && computerSteps > 0);
   assert(!hasSavedGame && !stored.hasGame);
   assert(stored.stats.won + stored.stats.lost == 1);

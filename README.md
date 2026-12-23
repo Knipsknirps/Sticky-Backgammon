@@ -54,6 +54,14 @@ zählt ein einfacher Sieg 1 Punkt, Gammon 2 und Backgammon 3 Punkte.
 Ein vollständiger Display-Refresh erfolgt beim Start und danach alle 100
 Aktualisierungen; dazwischen kann Ghosting auftreten.
 
+Ein kurzer Druck auf die obere AI/OK-Taste versetzt das Gerät in den
+stromsparenden Schlafmodus und zeigt `docs/images/orb.bmp`. Zum Aufwecken
+dieselbe Taste mindestens etwa zwei Sekunden gedrückt halten. Danach lässt
+sich eine unterbrochene Partie über **Continue Game** fortsetzen. Kann der
+Spielstand nicht gespeichert werden, bleibt das Gerät eingeschaltet.
+Der Akkustand erscheint unten im Startmenü; `--` bedeutet, dass der
+Ladestandssensor nicht ausgelesen werden konnte.
+
 Die GT911-Touchkoordinaten sind an die Darstellung dieser Firmware angepasst
 und müssen auf dem Gerät überprüft werden. Ein Wischen vom linken Rand nach
 rechts führt zum Startmenü.
