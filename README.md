@@ -47,7 +47,8 @@ vorherige Einstellungen oder Daten sollten gesichert werden.
 
 ## Bedienung und Nearby
 
-Im Menü startet **Solo** eine Partie gegen einen einfachen Computergegner.
+Im Menü startet **Play** eine Partie gegen einen Computergegner mit den aus
+CrossPlay übernommenen Schwierigkeitsstufen Easy, Medium und Hard.
 **Nearby** sucht ohne Router auf ESP-NOW-Kanal 1 nach einem CrossPlay-Gerät.
 Beide Geräte müssen dieselbe Spiel-ID (`0x0C04`) unterstützen. Die
 Backgammon-Regeln und das 53-Byte-Zustandsformat entsprechen CrossPlay; Details
@@ -57,3 +58,7 @@ Nearby ist hier implementiert, aber noch nicht mit zwei realen Geräten
 verifiziert. Die E-Paper-Controller-Initialisierung und Touch-Koordinaten
 müssen vor einem produktiven Einsatz auf beiden Sticky-Panelvarianten getestet
 werden.
+
+Die GT911-Touchkoordinaten verwenden das Sticky-Profil des CrossPlay-SDKs.
+Die Darstellung ist noch keine vollständige Übernahme der CrossPlay-Oberfläche:
+Originalschriftarten, Spielstandspeicherung, Statistik und Fortsetzen fehlen.

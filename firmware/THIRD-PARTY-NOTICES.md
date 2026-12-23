@@ -2,8 +2,8 @@
 
 ## CrossPlay Backgammon
 
-The rules in `include/backgammon_core.h` and the CrossPlay Nearby wire format
-are based on Knipsknirps/crossplay-backgammon.
+The rules in `include/backgammon_core.h`, `include/backgammon_flow.h` and the
+CrossPlay Nearby wire format are based on Knipsknirps/crossplay-backgammon.
 
 ## Seeed reTerminal Sticky
 

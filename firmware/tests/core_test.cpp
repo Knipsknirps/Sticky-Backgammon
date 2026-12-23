@@ -3,10 +3,27 @@
 #include <cstring>
 
 #include "backgammon_core.h"
+#include "backgammon_flow.h"
 #include "crossplay_protocol.h"
 #include "crossplay_state.h"
+#include "sticky_geometry.h"
 
 int main() {
+  uint16_t x = 0, y = 0;
+  sticky::touchToPanel(479, 799, x, y);
+  assert(x == 0 && y == 0);
+  sticky::touchToPanel(0, 0, x, y);
+  assert(x == 799 && y == 479);
+  sticky::touchToPanel(239, 399, x, y);
+  assert(x == 400 && y == 240);
+  for (int p = 0; p < backgammon::kPoints; ++p) {
+    const int center = sticky::pointX(p) + sticky::kPointWidth / 2;
+    assert(sticky::pointAt(center, p < 12 ? 100 : 400) == p);
+  }
+  assert(sticky::pointAt(400, 100) == backgammon::kFromBar);
+  assert(sticky::pointAt(750, 250) == backgammon::kBearOff);
+  assert(sticky::pointAt(53, 100) == -2);
+
   backgammon::Game game{};
   backgammon::start(game);
   assert(sizeof(game) == 37);
@@ -17,6 +34,12 @@ int main() {
   assert(game.turn == backgammon::kWhite && game.diceCount == 2 && game.dice[0] == 6 && game.dice[1] == 1);
   backgammon::Move moves[backgammon::kMaxMoves];
   assert(backgammon::moves(game, moves) > 0);
+  backgammon::ComputerTurn computer;
+  for (int i = 0; i < 12 && (computer.active() || game.turn == backgammon::kWhite); ++i) {
+    assert(computer.advance(game, 1, 2, backgammon::Difficulty::Hard) !=
+           backgammon::ComputerTurn::Step::Error);
+  }
+  assert(!computer.active() && game.turn == backgammon::kBlack);
 
   backgammon::start(game);
   game.point[1] = -1;

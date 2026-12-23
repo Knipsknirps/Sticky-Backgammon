@@ -7,10 +7,10 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "sticky_geometry.h"
+
 namespace sticky {
 
-constexpr int kWidth = 800;
-constexpr int kHeight = 480;
 constexpr uint8_t kBlack = 0;
 constexpr uint8_t kWhite = 1;
 
@@ -245,7 +245,9 @@ class Touch {
  public:
   bool begin() {
     pinMode(42, OUTPUT); digitalWrite(42, HIGH);
-    wire_.begin(3, 2, 100000);
+    delay(50);
+    wire_.begin(3, 2, 400000);
+    wire_.setTimeOut(10);
     reset(0x5D);
     address_ = probe(0x5D) ? 0x5D : 0;
     if (!address_) {
@@ -253,8 +255,7 @@ class Touch {
       address_ = probe(0x14) ? 0x14 : 0;
     }
     if (!address_) return false;
-    write(0x814E, 0);
-    return true;
+    return write(0x814E, 0);
   }
 
   bool read(uint16_t& x, uint16_t& y) {
@@ -262,22 +263,35 @@ class Touch {
     if (!readRegister(0x814E, &status, 1) || !(status & 0x80)) return false;
     const uint8_t count = status & 0x0F;
     uint8_t bytes[8]{};
-    bool valid = count > 0 && count <= 5 && readRegister(0x814F, bytes, sizeof(bytes));
-    write(0x814E, 0);
-    if (!valid) return false;
-    x = static_cast<uint16_t>(bytes[1] | (bytes[2] << 8));
-    y = static_cast<uint16_t>(bytes[3] | (bytes[4] << 8));
-    if (x >= kWidth || y >= kHeight) return false;
+    const bool valid = count == 1 && readRegister(0x8150, bytes, sizeof(bytes));
+    if (!write(0x814E, 0)) {
+      Serial.println("GT911 status clear failed");
+      return false;
+    }
+    if (!count) {
+      pressed_ = false;
+      return false;
+    }
+    if (!valid || pressed_) return false;
+    pressed_ = true;
+    const uint16_t rawX = static_cast<uint16_t>(bytes[0] | (bytes[1] << 8));
+    const uint16_t rawY = static_cast<uint16_t>(bytes[2] | (bytes[3] << 8));
+    touchToPanel(rawX, rawY, x, y);
     return true;
   }
 
  private:
   void reset(uint8_t addr) {
     pinMode(21, OUTPUT); pinMode(41, OUTPUT);
-    digitalWrite(21, LOW); digitalWrite(41, LOW); delay(15);
-    digitalWrite(21, addr == 0x14 ? HIGH : LOW); delayMicroseconds(120);
-    pinMode(41, INPUT); delay(10);
-    digitalWrite(21, LOW); delay(55); pinMode(21, INPUT); delay(50);
+    digitalWrite(41, LOW);
+    digitalWrite(21, addr == 0x14 ? HIGH : LOW);
+    delay(10);
+    digitalWrite(41, HIGH);
+    delay(10);
+    digitalWrite(21, addr == 0x14 ? HIGH : LOW);
+    delay(50);
+    pinMode(21, INPUT);
+    delay(50);
   }
   bool probe(uint8_t addr) {
     wire_.beginTransmission(addr);
@@ -298,6 +312,7 @@ class Touch {
   }
   TwoWire wire_{0};
   uint8_t address_ = 0;
+  bool pressed_ = false;
 };
 
 }  // namespace sticky
