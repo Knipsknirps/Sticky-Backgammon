@@ -190,6 +190,10 @@ class Display {
       static const uint8_t colon[5] = {0,2,0,2,0};
       return colon;
     }
+    if (c == '/') {
+      static const uint8_t slash[5] = {1,1,2,4,4};
+      return slash;
+    }
     return blank;
   }
 
