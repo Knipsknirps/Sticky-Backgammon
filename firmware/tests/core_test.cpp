@@ -12,16 +12,16 @@
 int main() {
   uint16_t x = 0, y = 0;
   sticky::touchToPanel(479, 799, x, y);
-  assert(x == 0 && y == 479);
+  assert(x == 799 && y == 479);
   sticky::touchToPanel(0, 0, x, y);
-  assert(x == 799 && y == 0);
+  assert(x == 0 && y == 0);
   sticky::touchToPanel(239, 399, x, y);
-  assert(x == 400 && y == 239);
+  assert(x == 399 && y == 239);
   sticky::touchToPanel(150, 399, x, y);
-  assert(x == 400 && y >= 120 && y < 190);
+  assert(x == 399 && y >= 120 && y < 190);
   sticky::touchToPanel(320, 399, x, y);
-  assert(x == 400 && y >= 290 && y < 360);
-  sticky::touchToPanel(450, 119, x, y);
+  assert(x == 399 && y >= 290 && y < 360);
+  sticky::touchToPanel(450, 680, x, y);
   assert(x >= 660 && x < 780 && y >= 426 && y < 466);
   sticky::TouchGesture gesture;
   gesture.contact(50, 150, 100);

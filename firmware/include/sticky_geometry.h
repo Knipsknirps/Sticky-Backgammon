@@ -33,7 +33,7 @@ inline int pointAt(int x, int y) {
 inline void touchToPanel(uint16_t rawX, uint16_t rawY, uint16_t& x, uint16_t& y) {
   const unsigned sx = rawY > 799 ? 799 : rawY;
   const unsigned sy = rawX > 479 ? 479 : rawX;
-  x = static_cast<uint16_t>((799 - sx) * 800 / 799);
+  x = static_cast<uint16_t>(sx * 800 / 799);
   y = static_cast<uint16_t>(sy * 480 / 479);
   if (x >= kWidth) x = kWidth - 1;
   if (y >= kHeight) y = kHeight - 1;

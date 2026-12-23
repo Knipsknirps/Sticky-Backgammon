@@ -186,12 +186,15 @@ void drawBoard() {
     for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
       used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
   }
-  const int statusX = 440 - display.fontWidth(status, toybox_10) / 2;
-  display.fontText(statusX, 433, status, toybox_10);
+  const bool canRoll = !backgammon::over(game) && yourTurn && !game.diceCount;
+  const EpdFontData& statusFont = game.diceCount || !yourTurn ? toybox_20 : toybox_10;
+  const int statusWidth = display.fontWidth(status, statusFont);
+  const int statusX = canRoll ? 430 - statusWidth / 2 : 730 - statusWidth;
+  display.fontText(statusX, 430, status, statusFont);
   char off[20];
-  snprintf(off, sizeof(off), "OFF %d/%d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
+  snprintf(off, sizeof(off), "OFF %d / %d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
   display.fontText(kBoardLeft, 429, off, toybox_20);
-  if (!backgammon::over(game) && yourTurn && !game.diceCount) {
+  if (canRoll) {
     display.rect(660, 426, 120, 40, sticky::kBlack, true);
     display.fontText(660 + (120 - display.fontWidth("ROLL", toybox_14)) / 2,
                      426 + (40 - toybox_14.advanceY) / 2, "ROLL", toybox_14, sticky::kWhite);

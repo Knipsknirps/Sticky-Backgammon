@@ -16,6 +16,10 @@ python3 -m pip install platformio
 ./firmware/build.sh
 ```
 
+Die Tests simulieren auch eine vollständige Solopartie mit der tatsächlichen
+Firmware-Eingabe und dem Bildschirmpuffer. Touchsensor, Funk und E-Paper sind
+dabei nachgebildet; ein Gerätetest bleibt erforderlich.
+
 Das Build-Skript erstellt das vollständige Flash-Image
 `firmware/bin/sticky_backgammon.bin`. Der GitHub-Actions-Build stellt es
 zusätzlich als Workflow-Artefakt bereit.
