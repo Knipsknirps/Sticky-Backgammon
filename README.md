@@ -48,8 +48,13 @@ einem Neustart über **Continue Game** fortgesetzt werden. Ein neues Spiel
 ersetzt den bisherigen Spielstand. Bei einem Speicherfehler erscheint
 **SAVE FAILED**.
 
+**Stats** zeigt Siege, Niederlagen und die erreichten Punkte für Spieler und
+Computer; **Reset** setzt sie nach Bestätigung zurück. Ohne Verdopplungswürfel
+zählt ein einfacher Sieg 1 Punkt, Gammon 2 und Backgammon 3 Punkte.
+Ein vollständiger Display-Refresh erfolgt beim Start und danach alle 100
+Aktualisierungen; dazwischen kann Ghosting auftreten.
+
 Die GT911-Touchkoordinaten sind an die Darstellung dieser Firmware angepasst
 und müssen auf dem Gerät überprüft werden. Ein Wischen vom linken Rand nach
 rechts führt zum Startmenü.
-Die Darstellung ist noch keine vollständige Übernahme der CrossPlay-Oberfläche;
-Statistik und einzelne Spielabläufe fehlen.
+Die Darstellung ist noch keine vollständige Übernahme der CrossPlay-Oberfläche.

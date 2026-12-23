@@ -14,6 +14,7 @@ inline uint8_t status = 0;
 inline uint16_t rawX = 0, rawY = 0;
 inline uint8_t command = 0;
 inline std::vector<uint8_t> frame;
+inline std::vector<uint8_t> refreshModes;
 }
 
 constexpr int HIGH = 1, LOW = 0, INPUT = 0, OUTPUT = 1, INPUT_PULLUP = 2;

@@ -10,18 +10,20 @@
 #include "sticky_save.h"
 
 namespace {
-enum class Screen : uint8_t { Menu, Difficulty, HowTo, Board, Result, Error };
+enum class Screen : uint8_t { Menu, Difficulty, HowTo, Stats, ConfirmReset, Board, Result, Error };
 
 sticky::Display display;
 sticky::Touch touch;
 sticky::SaveStore store;
 Screen screen = Screen::Menu;
 backgammon::Game game{};
-sticky::SavedGame saved{};
+sticky::StoredState stored{};
 uint8_t seat = backgammon::kWhite;
 int8_t picked = -2;
 bool hasSavedGame = false;
 bool saveError = false;
+bool storageReady = true;
+bool resultRecorded = false;
 uint32_t lastAiMove = 0;
 uint32_t passStartedAt = 0;
 bool passActive = false;
@@ -85,7 +87,32 @@ void drawMenu() {
   if (hasSavedGame) drawButton(55, 120, 690, 70, "CONTINUE GAME");
   drawButton(55, hasSavedGame ? 205 : 120, 690, 70, "PLAY");
   drawButton(55, hasSavedGame ? 290 : 205, 690, 70, "HOW TO PLAY");
-  if (saveError) display.fontText(55, 390, "SAVE FAILED", toybox_14);
+  drawButton(55, hasSavedGame ? 375 : 290, 690, 70, "STATS");
+  if (saveError) display.fontText(55, 450, "SAVE FAILED", toybox_10);
+}
+
+void drawStats() {
+  display.clear();
+  display.rect(0, 0, 800, 70, sticky::kBlack, true);
+  display.fontText(35, 0, "STATS", toybox_30, sticky::kWhite);
+  if (screen == Screen::ConfirmReset) {
+    display.fontText(55, 105, "RESET ALL STATS?", toybox_20);
+    drawButton(55, 205, 690, 70, "RESET");
+    drawButton(55, 290, 690, 70, "CANCEL");
+  } else {
+    char text[48];
+    snprintf(text, sizeof(text), "WON: %lu", static_cast<unsigned long>(stored.stats.won));
+    display.fontText(55, 85, text, toybox_20);
+    snprintf(text, sizeof(text), "LOST: %lu", static_cast<unsigned long>(stored.stats.lost));
+    display.fontText(55, 135, text, toybox_20);
+    snprintf(text, sizeof(text), "POINTS: %lu", static_cast<unsigned long>(stored.stats.points));
+    display.fontText(55, 185, text, toybox_20);
+    snprintf(text, sizeof(text), "CPU POINTS: %lu", static_cast<unsigned long>(stored.stats.opponentPoints));
+    display.fontText(55, 235, text, toybox_20);
+    drawButton(55, 310, 330, 60, "RESET");
+    drawButton(415, 310, 330, 60, "DONE");
+  }
+  if (saveError) display.fontText(55, 400, "SAVE FAILED", toybox_14);
 }
 
 void drawDifficulty() {
@@ -221,6 +248,10 @@ void drawBoard() {
     display.rect(0, 70, 800, 410, sticky::kWhite, true);
     const char* result = game.outcome == backgammon::Outcome::WhiteWins ? "YOU WIN" : "THEY WIN";
     display.fontText((800 - display.fontWidth(result, toybox_30)) / 2, 150, result, toybox_30);
+    char points[24];
+    snprintf(points, sizeof(points), "%u POINT%s", static_cast<unsigned>(backgammon::score(game)),
+             backgammon::score(game) == 1 ? "" : "S");
+    display.fontText((800 - display.fontWidth(points, toybox_20)) / 2, 230, points, toybox_20);
     drawButton(36, 340, 728, 52, "AGAIN");
     drawButton(36, 404, 728, 52, "DONE");
     if (saveError) display.fontText(36, 290, "SAVE FAILED", toybox_14);
@@ -231,6 +262,7 @@ void draw() {
   if (!dirty) return;
   dirty = false;
   if (screen == Screen::Menu) drawMenu();
+  else if (screen == Screen::Stats || screen == Screen::ConfirmReset) drawStats();
   else if (screen == Screen::Difficulty) drawDifficulty();
   else if (screen == Screen::HowTo) drawHowTo();
   else if (screen == Screen::Board || screen == Screen::Result) drawBoard();
@@ -244,15 +276,35 @@ void draw() {
 }
 
 void persistGame() {
+  if (!storageReady) {
+    saveError = true;
+    Serial.println("Backgammon storage unavailable");
+    return;
+  }
+  sticky::StoredState next = stored;
   if (backgammon::over(game)) {
-    saveError = !store.clear();
-    if (!saveError) hasSavedGame = false;
-  } else {
-    saveError = !store.save(game, difficulty);
-    if (!saveError) {
-      saved = {1, game, difficulty};
-      hasSavedGame = true;
+    if (resultRecorded) return;
+    const uint32_t points = backgammon::score(game);
+    const bool won = game.outcome == backgammon::Outcome::WhiteWins;
+    uint32_t& games = won ? next.stats.won : next.stats.lost;
+    uint32_t& total = won ? next.stats.points : next.stats.opponentPoints;
+    if (games == UINT32_MAX || total > UINT32_MAX - points) {
+      saveError = true;
+      Serial.println("Backgammon statistics overflow");
+      return;
     }
+    ++games;
+    total += points;
+    next.hasGame = 0;
+  } else {
+    next.saved = {1, game, difficulty};
+    next.hasGame = 1;
+  }
+  saveError = !store.save(next);
+  if (!saveError) {
+    stored = next;
+    hasSavedGame = stored.hasGame;
+    resultRecorded = backgammon::over(game);
   }
   if (saveError) {
     hasSavedGame = false;
@@ -265,6 +317,7 @@ void startSolo() {
   picked = -2;
   computer.reset();
   passActive = false;
+  resultRecorded = false;
   backgammon::start(game);
   uint8_t white, black;
   do { white = die(); black = die(); } while (white == black);
@@ -292,16 +345,44 @@ void tap(int x, int y) {
   if (screen == Screen::Menu) {
     if (x < 55 || x >= 745) return;
     if (hasSavedGame && y >= 120 && y < 190) {
-      game = saved.game;
-      difficulty = saved.difficulty;
+      game = stored.saved.game;
+      difficulty = stored.saved.difficulty;
       seat = backgammon::kWhite;
       picked = -2;
       computer.reset();
       passActive = false;
+      resultRecorded = false;
       screen = Screen::Board;
     }
     else if (y >= (hasSavedGame ? 205 : 120) && y < (hasSavedGame ? 275 : 190)) screen = Screen::Difficulty;
     else if (y >= (hasSavedGame ? 290 : 205) && y < (hasSavedGame ? 360 : 275)) screen = Screen::HowTo;
+    else if (y >= (hasSavedGame ? 375 : 290) && y < (hasSavedGame ? 445 : 360)) screen = Screen::Stats;
+    else return;
+    dirty = true;
+    return;
+  }
+  if (screen == Screen::Stats) {
+    if (y < 310 || y >= 370) return;
+    if (x >= 55 && x < 385) screen = Screen::ConfirmReset;
+    else if (x >= 415 && x < 745) screen = Screen::Menu;
+    else return;
+    dirty = true;
+    return;
+  }
+  if (screen == Screen::ConfirmReset) {
+    if (x < 55 || x >= 745) return;
+    if (y >= 205 && y < 275) {
+      sticky::StoredState next = stored;
+      next.stats = {};
+      if (!storageReady || !store.save(next)) {
+        saveError = true;
+        Serial.println("Backgammon statistics reset failed");
+      } else {
+        stored = next;
+        saveError = false;
+        screen = Screen::Stats;
+      }
+    } else if (y >= 290 && y < 360) screen = Screen::Stats;
     else return;
     dirty = true;
     return;
@@ -323,6 +404,11 @@ void tap(int x, int y) {
     return;
   }
   if (screen == Screen::Result) {
+    if (saveError) {
+      persistGame();
+      dirty = true;
+      if (saveError) return;
+    }
     if (x >= 36 && x < 764 && y >= 340 && y < 392) screen = Screen::Difficulty;
     else if (x >= 36 && x < 764 && y >= 404 && y < 456) screen = Screen::Menu;
     else return;
@@ -403,8 +489,10 @@ void setup() {
     dirty = true;
     return;
   }
-  const auto loaded = store.load(saved);
-  hasSavedGame = loaded == sticky::LoadResult::Loaded;
+  stored = {};
+  const auto loaded = store.load(stored);
+  storageReady = loaded != sticky::LoadResult::Error;
+  hasSavedGame = loaded == sticky::LoadResult::Loaded && stored.hasGame;
   saveError = loaded == sticky::LoadResult::Error;
   if (saveError) Serial.println("Backgammon save could not be read");
   screen = Screen::Menu;
@@ -421,11 +509,20 @@ void loop() {
   const TouchEvent event = touch.read(x, y);
   if (event == TouchEvent::Tap) tap(x, y);
   else if (event == TouchEvent::Back && screen != Screen::Menu) {
+    if (screen == Screen::Result && saveError) {
+      persistGame();
+      dirty = true;
+      if (saveError) {
+        draw();
+        delay(25);
+        return;
+      }
+    }
     if (screen == Screen::Board && saveError) persistGame();
     computer.reset();
     picked = -2;
     passActive = false;
-    screen = Screen::Menu;
+    screen = screen == Screen::ConfirmReset ? Screen::Stats : Screen::Menu;
     dirty = true;
   }
   if (digitalRead(4) == LOW && screen == Screen::Menu) {

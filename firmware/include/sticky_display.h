@@ -193,7 +193,7 @@ class Display {
     const uint8_t zero[] = {0x00, 0x00};
     command(0x4E); data(zero, sizeof(zero));
     command(0x4F); data(zero, sizeof(zero));
-    const bool fast = refreshCount_ > 0 && refreshCount_ % 20 != 0;
+    const bool fast = refreshCount_ > 0 && refreshCount_ % 100 != 0;
     command(0x26); writeMonoFrame(fast ? previous_ : buffer_);
     command(0x24); writeMonoFrame(buffer_);
     command(0x21); data(fast ? 0x00 : 0x40);

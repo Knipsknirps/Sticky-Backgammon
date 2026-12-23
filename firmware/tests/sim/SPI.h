@@ -12,6 +12,8 @@ struct SPIStub {
     if (sim::pins[16] == LOW) {
       sim::command = byte;
       if (byte == 0x24) sim::frame.clear();
+    } else if (sim::command == 0x22) {
+      sim::refreshModes.push_back(byte);
     }
   }
   void writeBytes(const uint8_t* bytes, size_t count) {

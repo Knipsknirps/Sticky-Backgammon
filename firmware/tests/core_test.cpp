@@ -88,4 +88,31 @@ int main() {
   backgammon::roll(game, 3, 3);
   assert(game.diceCount == 4 && game.dice[0] == 3 && game.dice[3] == 3);
 
+  game = {};
+  game.outcome = backgammon::Outcome::WhiteWins;
+  assert(backgammon::score(game) == 2);
+  game.blackOff = 1;
+  game.blackBar = 1;
+  assert(backgammon::score(game) == 1);
+  game.blackOff = 0;
+  assert(backgammon::score(game) == 3);
+  game.blackBar = 0;
+  game.point[18] = -1;
+  assert(backgammon::score(game) == 3);
+  game.point[18] = 0;
+  game.point[17] = -1;
+  assert(backgammon::score(game) == 2);
+  game = {};
+  game.outcome = backgammon::Outcome::BlackWins;
+  game.point[5] = 1;
+  assert(backgammon::score(game) == 3);
+  game.point[5] = 0;
+  game.point[6] = 1;
+  assert(backgammon::score(game) == 2);
+  game.whiteBar = 1;
+  assert(backgammon::score(game) == 3);
+  game.whiteOff = 1;
+  assert(backgammon::score(game) == 1);
+  game.outcome = backgammon::Outcome::Running;
+  assert(backgammon::score(game) == 0);
 }

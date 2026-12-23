@@ -75,6 +75,12 @@ int main() {
   setup();
   loop();
   assert(screen == Screen::Menu);
+  assert(sim::refreshModes.size() == 1 && sim::refreshModes[0] == 0xF7);
+  for (int i = 0; i < 99; ++i) display.refresh();
+  assert(sim::refreshModes.size() == 100);
+  for (size_t i = 1; i < 100; ++i) assert(sim::refreshModes[i] == 0xFF);
+  display.refresh();
+  assert(sim::refreshModes[100] == 0xF7);
   tapScreen(400, 240);
   assert(screen == Screen::HowTo);
   swipeBack();
@@ -83,10 +89,17 @@ int main() {
   assert(screen == Screen::Difficulty);
   tapScreen(400, 155);
   assert(screen == Screen::Board);
-  assert(hasSavedGame && !sim::savedGame.empty());
+  assert(hasSavedGame && sim::preferences.count("state"));
   const auto opening = game;
   swipeBack();
   assert(screen == Screen::Menu && hasSavedGame);
+  tapScreen(400, 410);
+  assert(screen == Screen::Stats);
+  tapScreen(200, 340);
+  tapScreen(400, 240);
+  assert(screen == Screen::Stats && hasSavedGame);
+  tapScreen(500, 340);
+  assert(screen == Screen::Menu);
   tapScreen(400, 155);
   assert(screen == Screen::Board && std::memcmp(&opening, &game, sizeof(game)) == 0);
 
@@ -171,18 +184,66 @@ int main() {
   assert(backgammon::over(game) && screen == Screen::Result);
   assert(checkedDice && leftMove && rightMove && interrupted && rebooted && computerRebooted &&
          rolls > 0 && movesPlayed > 0 && computerSteps > 0);
-  assert(!hasSavedGame && sim::savedGame.empty());
+  assert(!hasSavedGame && !stored.hasGame);
+  assert(stored.stats.won + stored.stats.lost == 1);
+  assert(stored.stats.points + stored.stats.opponentPoints == backgammon::score(game));
+  const auto once = stored.stats;
+  persistGame();
+  assert(std::memcmp(&once, &stored.stats, sizeof(once)) == 0);
+  resultRecorded = false;
+  sim::storageFailure = true;
+  persistGame();
+  assert(saveError && std::memcmp(&once, &stored.stats, sizeof(once)) == 0);
+  sim::storageFailure = false;
+  persistGame();
+  assert(!saveError && stored.stats.won + stored.stats.lost == 2);
   swipeBack();
   assert(screen == Screen::Menu);
-  sim::savedGame = {1, 2, 3};
-  sticky::SavedGame invalid{};
+  const auto recorded = stored.stats;
+  setup();
+  assert(stored.stats.won == recorded.won && stored.stats.lost == recorded.lost &&
+         stored.stats.points == recorded.points && stored.stats.opponentPoints == recorded.opponentPoints);
+  tapScreen(400, 325);
+  assert(screen == Screen::Stats);
+  tapScreen(200, 340);
+  assert(screen == Screen::ConfirmReset);
+  tapScreen(400, 240);
+  assert(screen == Screen::Stats && stored.stats.won == 0 && stored.stats.lost == 0 &&
+         stored.stats.points == 0 && stored.stats.opponentPoints == 0);
+  setup();
+  assert(stored.stats.won == 0 && stored.stats.lost == 0 && stored.stats.points == 0);
+  game = {};
+  game.whiteOff = 15;
+  game.point[0] = -15;
+  game.outcome = backgammon::Outcome::WhiteWins;
+  resultRecorded = false;
+  persistGame();
+  assert(stored.stats.won == 1 && stored.stats.points == 2);
+  game = {};
+  game.blackOff = 15;
+  game.whiteBar = 15;
+  game.outcome = backgammon::Outcome::BlackWins;
+  resultRecorded = false;
+  persistGame();
+  assert(stored.stats.lost == 1 && stored.stats.opponentPoints == 3);
+  setup();
+  assert(stored.stats.won == 1 && stored.stats.points == 2 &&
+         stored.stats.lost == 1 && stored.stats.opponentPoints == 3);
+  sim::preferences["state"] = {1, 2, 3};
+  sticky::StoredState invalid{};
   assert(store.load(invalid) == sticky::LoadResult::Error);
-  sim::savedGame.clear();
+  sim::preferences.clear();
+  sticky::SavedGame legacy{};
+  legacy.version = 1;
+  backgammon::start(legacy.game);
+  legacy.difficulty = backgammon::Difficulty::Medium;
+  const auto* legacyBytes = reinterpret_cast<const unsigned char*>(&legacy);
+  sim::preferences["game"] = std::vector<unsigned char>(legacyBytes, legacyBytes + sizeof(legacy));
+  assert(store.load(invalid) == sticky::LoadResult::Loaded && invalid.hasGame &&
+         invalid.saved.difficulty == backgammon::Difficulty::Medium);
   sim::storageFailure = true;
   assert(store.load(invalid) == sticky::LoadResult::Error);
-  backgammon::start(game);
-  assert(!store.save(game, backgammon::Difficulty::Easy));
-  assert(!store.clear());
+  assert(!store.save(invalid));
   sim::storageFailure = false;
   std::printf("Firmware simulator: completed game, %d rolls, %d player moves, %d computer steps.\n",
               rolls, movesPlayed, computerSteps);
