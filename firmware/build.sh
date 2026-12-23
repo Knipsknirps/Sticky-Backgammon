@@ -14,6 +14,12 @@ if [ -z "$ESPTOOL" ]; then
   exit 1
 fi
 
+BOOT_APP0=$(find "${PLATFORMIO_CORE_DIR:-$HOME/.platformio}/packages" -path '*/tools/partitions/boot_app0.bin' -print -quit 2>/dev/null || true)
+if [ -z "$BOOT_APP0" ]; then
+  echo "PlatformIO boot_app0.bin not found" >&2
+  exit 1
+fi
+
 mkdir -p "$ROOT/bin"
 for panel in ssd1677 ssd2677; do
   BUILD="$ROOT/.pio/build/sticky-$panel"
@@ -21,6 +27,6 @@ for panel in ssd1677 ssd2677; do
     --flash_freq 80m -o "$ROOT/bin/reterminal-sticky-backgammon-$panel.bin" \
     0x0 "$BUILD/bootloader.bin" \
     0x8000 "$BUILD/partitions.bin" \
-    0xe000 "$BUILD/boot_app0.bin" \
+    0xe000 "$BOOT_APP0" \
     0x10000 "$BUILD/firmware.bin"
 done
