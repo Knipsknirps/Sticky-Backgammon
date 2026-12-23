@@ -20,7 +20,7 @@ jobs:
       - name: Test game and protocol
         run: ./firmware/tests/run.sh
       - name: Build flash images
-        run: ./firmware/build.sh
+        run: ./firmware/build.sh ssd1677
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: sticky-backgammon-firmware

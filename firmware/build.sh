@@ -5,8 +5,18 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PIO=${PIO:-pio}
 cd "$ROOT"
 
-"$PIO" run -e sticky-ssd1677
-"$PIO" run -e sticky-ssd2677
+PANELS=${1:-ssd1677 ssd2677}
+
+for panel in $PANELS; do
+  case "$panel" in
+    ssd1677|ssd2677) ;;
+    *)
+      echo "Unsupported panel: $panel" >&2
+      exit 1
+      ;;
+  esac
+  "$PIO" run -e "sticky-$panel"
+done
 
 ESPTOOL=$(find "${PLATFORMIO_CORE_DIR:-$HOME/.platformio}/packages" -name esptool.py -print -quit 2>/dev/null || true)
 if [ -z "$ESPTOOL" ]; then
@@ -21,7 +31,7 @@ if [ -z "$BOOT_APP0" ]; then
 fi
 
 mkdir -p "$ROOT/bin"
-for panel in ssd1677 ssd2677; do
+for panel in $PANELS; do
   BUILD="$ROOT/.pio/build/sticky-$panel"
   python3 "$ESPTOOL" --chip esp32s3 merge_bin --flash_mode dio --flash_size 32MB \
     --flash_freq 80m -o "$ROOT/bin/reterminal-sticky-backgammon-$panel.bin" \

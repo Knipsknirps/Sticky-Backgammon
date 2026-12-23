@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <esp_system.h>
 
+#include <cstdio>
 #include <cstring>
 
 #include "backgammon_core.h"
@@ -25,11 +26,66 @@ uint32_t syncStartedAt = 0;
 uint32_t lastAiMove = 0;
 bool dirty = true;
 
+constexpr int kBoardLeft = 54;
+constexpr int kBoardTop = 82;
+constexpr int kBoardWidth = 692;
+constexpr int kBoardHeight = 344;
+constexpr int kBarWidth = 44;
+constexpr int kPointWidth = (kBoardWidth - kBarWidth) / 12;
+
 uint8_t die() { return static_cast<uint8_t>(esp_random() % 6 + 1); }
 
 void drawButton(int x, int y, int w, int h, const char* label) {
   display.rect(x, y, w, h);
   display.text(x + 9, y + 9, label, 3);
+}
+
+int pointColumn(int point) { return point < 12 ? 11 - point : point - 12; }
+
+int pointX(int point) {
+  const int column = pointColumn(point);
+  return kBoardLeft + column * kPointWidth + (column >= 6 ? kBarWidth : 0);
+}
+
+void drawTriangle(int point) {
+  const int x = pointX(point);
+  const bool upper = point >= 12;
+  const int centerY = kBoardTop + kBoardHeight / 2;
+  const int tipY = upper ? centerY - 1 : centerY;
+  const int baseY = upper ? kBoardTop : kBoardTop + kBoardHeight - 1;
+  const int height = abs(tipY - baseY);
+  const int centerX = x + kPointWidth / 2;
+  const int baseLeft = x;
+  const int baseRight = x + kPointWidth - 1;
+  const bool filled = (point & 1) == 0;
+
+  for (int y = min(baseY, tipY); y <= max(baseY, tipY); ++y) {
+    const int distance = upper ? tipY - y : y - tipY;
+    const int halfWidth = (kPointWidth / 2) * distance / height;
+    if (filled) {
+      display.line(centerX - halfWidth, y, centerX + halfWidth, y);
+    } else if (y == baseY) {
+      display.line(baseLeft, y, baseRight, y);
+    } else {
+      display.pixel(centerX - halfWidth, y, sticky::kBlack);
+      display.pixel(centerX + halfWidth, y, sticky::kBlack);
+    }
+  }
+}
+
+void drawChecker(int x, int y, bool white) {
+  display.circle(x, y, 14, sticky::kWhite, true);
+  display.circle(x, y, 12, sticky::kBlack, true);
+  if (white) display.circle(x, y, 10, sticky::kWhite, true);
+}
+
+void frameRect(int x, int y, int width, int height, uint8_t color, int thickness) {
+  for (int i = 0; i < thickness; ++i) {
+    display.line(x + i, y + i, x + width - 1 - i, y + i, color);
+    display.line(x + i, y + height - 1 - i, x + width - 1 - i, y + height - 1 - i, color);
+    display.line(x + i, y + i, x + i, y + height - 1 - i, color);
+    display.line(x + width - 1 - i, y + i, x + width - 1 - i, y + height - 1 - i, color);
+  }
 }
 
 void drawMenu() {
@@ -45,62 +101,95 @@ void drawMenu() {
 
 void drawBoard() {
   display.clear();
-  display.text(25, 18, nearby ? "BACKGAMMON NEARBY" : "BACKGAMMON SOLO", 4);
-  display.text(560, 18, game.turn == seat ? "YOUR TURN" : "WAIT", 3);
-  display.line(25, 56, 775, 56);
-  display.rect(35, 67, 730, 365);
-  display.line(35, 250, 765, 250);
-  for (int p = 0; p < 24; ++p) {
-    const int x = 66 + (p % 12) * 61;
-    const bool upper = p >= 12;
-    const int tipY = upper ? 212 : 284;
-    const int baseY = upper ? 70 : 430;
-    const uint8_t shade = (p & 1) ? sticky::kBlack : sticky::kWhite;
-    const int dir = upper ? 1 : -1;
-    for (int step = 0; step < 6; ++step) {
-      const int px = x + dir * step * 4;
-      display.line(x - 19 + step * 7, baseY, px, tipY, shade);
-    }
-    const int count = abs(game.point[p]);
-    const uint8_t checkerColor = game.point[p] > 0 ? sticky::kWhite : sticky::kBlack;
-    for (int n = 0; n < count && n < 5; ++n) {
-      const int cy = upper ? 82 + n * 25 : 417 - n * 25;
-      display.circle(x, cy, 10, sticky::kBlack);
-      if (checkerColor == sticky::kWhite) display.circle(x, cy, 8, sticky::kWhite, true);
-      if (picked == p) display.circle(x, cy, 12, sticky::kBlack);
-    }
-    display.text(x - 5, upper ? 222 : 277, String(p).c_str(), 1);
-    if (game.point[p] && abs(game.point[p]) > 5) {
-      display.rect(x - 9, upper ? 194 : 260, 18, 15);
-      display.text(x - 6, upper ? 198 : 264, String(abs(game.point[p])).c_str(), 1);
-    }
-  }
-  display.rect(381, 204, 38, 92, sticky::kBlack, true);
-  display.text(380, 225, "BAR", 2, sticky::kWhite);
-  if (game.whiteBar) display.text(378, 270, String(game.whiteBar).c_str(), 2, sticky::kWhite);
-  if (game.blackBar) display.text(378, 208, String(game.blackBar).c_str(), 2, sticky::kWhite);
-  display.rect(690, 238, 65, 25, sticky::kWhite, true);
-  display.rect(690, 238, 65, 25);
-  display.text(704, 244, "OFF", 2);
+  display.rect(kBoardLeft, 18, kBoardWidth, 38, sticky::kBlack, true);
+  display.text(kBoardLeft + 16, 27, "BACKGAMMON", 4, sticky::kWhite);
+  display.text(nearby ? 603 : 619, 31, nearby ? "NEARBY" : "SOLO", 2, sticky::kWhite);
 
-  display.text(42, 442, "W", 3);
-  display.text(68, 442, String(game.whiteOff).c_str(), 3);
-  display.text(150, 442, "B", 3);
-  display.text(176, 442, String(game.blackOff).c_str(), 3);
-  if (game.diceCount) {
-    display.text(260, 442, "DICE", 3);
-    for (int i = 0; i < game.diceCount; ++i)
-      display.rect(337 + i * 42, 438, 34, 34, sticky::kBlack, true),
-      display.text(346 + i * 42, 446, String(game.dice[i]).c_str(), 2, sticky::kWhite);
-  } else {
-    drawButton(305, 438, 125, 34, "ROLL");
+  for (int p = 0; p < 24; ++p) drawTriangle(p);
+  const int barX = kBoardLeft + (kBoardWidth - kBarWidth) / 2;
+  for (int y = kBoardTop; y < kBoardTop + kBoardHeight; ++y)
+    for (int x = barX; x < barX + kBarWidth; ++x)
+      if (((x + y) & 3) == 0) display.pixel(x, y, sticky::kBlack);
+  display.rect(kBoardLeft, kBoardTop, kBoardWidth, kBoardHeight);
+
+  for (int p = 0; p < 24; ++p) {
+    const int count = abs(game.point[p]);
+    const bool upper = p >= 12;
+    const int spacing = count > 5 ? 136 / (count - 1) : 30;
+    for (int n = 0; n < count; ++n) {
+      const int cy = upper ? kBoardTop + 18 + n * spacing
+                           : kBoardTop + kBoardHeight - 18 - n * spacing;
+      drawChecker(pointX(p) + kPointWidth / 2, cy, game.point[p] > 0);
+    }
   }
+
+  const int whiteBar = game.whiteBar;
+  const int blackBar = game.blackBar;
+  const int whiteSpacing = whiteBar > 5 ? 136 / (whiteBar - 1) : 30;
+  const int blackSpacing = blackBar > 5 ? 136 / (blackBar - 1) : 30;
+  for (int n = 0; n < whiteBar; ++n)
+    drawChecker(barX + kBarWidth / 2, kBoardTop + kBoardHeight / 2 - 18 - n * whiteSpacing, true);
+  for (int n = 0; n < blackBar; ++n)
+    drawChecker(barX + kBarWidth / 2, kBoardTop + kBoardHeight / 2 + 18 + n * blackSpacing, false);
+
+  const int offY = kBoardTop + kBoardHeight / 2 - 16;
+  display.rect(kBoardLeft + kBoardWidth, offY, 54, 28);
+  display.text(kBoardLeft + kBoardWidth + 10, offY + 7, "OFF", 2);
+
+  if (picked >= backgammon::kFromBar) {
+    int x = barX - kBarWidth / 2;
+    int y = kBoardTop;
+    int width = kBarWidth;
+    int height = kBoardHeight;
+    if (picked >= 0) {
+      x = pointX(picked);
+      y = picked >= 12 ? kBoardTop : kBoardTop + kBoardHeight / 2;
+      width = kPointWidth;
+      height = kBoardHeight / 2;
+    }
+    frameRect(x, y, width, height, sticky::kWhite, 5);
+    frameRect(x, y, width, height, sticky::kBlack, 2);
+    backgammon::Move moves[backgammon::kMaxMoves];
+    const int count = backgammon::moves(game, moves);
+    for (int i = 0; i < count; ++i) {
+      if (moves[i].from != picked) continue;
+      if (moves[i].to == backgammon::kBearOff) {
+        frameRect(kBoardLeft + kBoardWidth, offY, 54, 28, sticky::kBlack, 2);
+      } else {
+        const int dest = moves[i].to;
+        const int cy = dest >= 12 ? kBoardTop + kBoardHeight / 2 - 18
+                                  : kBoardTop + kBoardHeight / 2 + 18;
+        display.circle(pointX(dest) + kPointWidth / 2, cy, 9, sticky::kWhite, true);
+        display.circle(pointX(dest) + kPointWidth / 2, cy, 6, sticky::kBlack, true);
+      }
+    }
+  }
+
+  char status[40];
+  const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
+  if (backgammon::over(game)) {
+    snprintf(status, sizeof(status), "GAME OVER");
+  } else if (!yourTurn) {
+    snprintf(status, sizeof(status), nearby ? "OPPONENT TURN" : "CPU TURN");
+  } else if (!game.diceCount) {
+    snprintf(status, sizeof(status), "YOUR TURN: ROLL");
+  } else {
+    int used = snprintf(status, sizeof(status), "DICE");
+    for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
+      used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
+  }
+  const int statusX = 400 - static_cast<int>(strlen(status)) * 12;
+  display.text(statusX, 442, status, 3);
+  char off[20];
+  snprintf(off, sizeof(off), "OFF %d/%d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
+  display.text(kBoardLeft, 442, off, 3);
+  if (!backgammon::over(game) && yourTurn && !game.diceCount) drawButton(642, 433, 82, 38, "ROLL");
+  display.text(nearby ? 729 : 725, 444, "MENU", 2);
   if (backgammon::over(game)) {
     display.rect(230, 170, 340, 90, sticky::kWhite, true);
     display.rect(230, 170, 340, 90);
     display.text(275, 190, game.outcome == backgammon::Outcome::WhiteWins ? "WHITE WINS" : "BLACK WINS", 4);
   }
-  display.text(526, 450, "MENU", 3);
 }
 
 void draw() {
@@ -236,11 +325,21 @@ bool isLegalSource(int point) {
 }
 
 int pointAt(int x, int y) {
-  if (x < 35 || x >= 765 || y < 67 || y >= 432) return -2;
-  const int col = (x - 35) / 61;
-  if (col < 0 || col >= 12) return -2;
-  const int row = y < 250 ? 1 : 0;
-  return row * 12 + col;
+  if (x >= kBoardLeft + kBoardWidth && x < sticky::kWidth && y >= kBoardTop &&
+      y < kBoardTop + kBoardHeight)
+    return backgammon::kBearOff;
+  if (x < kBoardLeft || x >= kBoardLeft + kBoardWidth || y < kBoardTop ||
+      y >= kBoardTop + kBoardHeight)
+    return -2;
+  const int barLeft = kBoardLeft + (kBoardWidth - kBarWidth) / 2;
+  if (x >= barLeft && x < barLeft + kBarWidth) return backgammon::kFromBar;
+  int column = 0;
+  if (x < barLeft) {
+    column = (x - kBoardLeft) / kPointWidth;
+  } else {
+    column = 6 + (x - barLeft - kBarWidth) / kPointWidth;
+  }
+  return y < kBoardTop + kBoardHeight / 2 ? 12 + column : 11 - column;
 }
 
 void tap(int x, int y) {
@@ -261,7 +360,7 @@ void tap(int x, int y) {
   }
   if (screen != Screen::Board || backgammon::over(game)) return;
   const bool yourTurn = nearby ? crossplayLink.myTurn() : game.turn == seat;
-  if (x > 510 && y > 435) {
+  if (x >= 725 && y > 432) {
     if (nearby) crossplayLink.leave();
     nearby = false;
     screen = Screen::Menu;
@@ -269,7 +368,7 @@ void tap(int x, int y) {
     return;
   }
   if (!yourTurn) return;
-  if (x > 300 && x < 450 && y > 435 && game.diceCount == 0) {
+  if (x > 640 && x < 725 && y > 432 && game.diceCount == 0) {
     const uint8_t beforeTurn = game.turn;
     backgammon::roll(game, die(), die());
     if (nearby) crossplay::advanceRevision(shared);
