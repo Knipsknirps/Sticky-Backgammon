@@ -7,6 +7,22 @@
 #include "sticky_geometry.h"
 #include "sticky_gesture.h"
 
+int maximumOff(const backgammon::Game& game, uint8_t side) {
+  if (game.turn != side || backgammon::over(game) || !game.diceCount)
+    return backgammon::offCount(game, side);
+  backgammon::Move available[backgammon::kMaxMoves];
+  const int count = backgammon::moves(game, available);
+  int best = backgammon::offCount(game, side);
+  for (int i = 0; i < count; ++i) {
+    auto next = game;
+    if (backgammon::play(next, available[i])) {
+      const int value = maximumOff(next, side);
+      if (value > best) best = value;
+    }
+  }
+  return best;
+}
+
 int main() {
   uint16_t x = 0, y = 0;
   sticky::touchToPanel(479, 799, x, y);
@@ -64,6 +80,55 @@ int main() {
            backgammon::ComputerTurn::Step::Error);
   }
   assert(!computer.active() && game.turn == backgammon::kBlack);
+
+  game = {};
+  game.turn = backgammon::kBlack;
+  game.point[0] = game.point[2] = game.point[3] = -1;
+  game.point[12] = 1;
+  game.blackOff = 12;
+  game.whiteOff = 14;
+  game.dice[0] = 2;
+  game.diceCount = 1;
+  assert(backgammon::plausible(game) && backgammon::safeBearOff(game, backgammon::kBlack));
+  backgammon::Move medium{}, hard{};
+  assert(backgammon::chooseComputerMove(game, backgammon::Difficulty::Medium, medium));
+  assert(backgammon::chooseComputerMove(game, backgammon::Difficulty::Hard, hard));
+  assert(medium.from == 2 && medium.to == 0 && hard.from == 3 && hard.to == 1);
+  auto mediumResult = game;
+  auto hardResult = game;
+  assert(backgammon::play(mediumResult, medium) && backgammon::play(hardResult, hard));
+  assert(backgammon::bearOffScore(hardResult, backgammon::kBlack) >
+         backgammon::bearOffScore(mediumResult, backgammon::kBlack));
+  game.point[12] = 0;
+  game.point[4] = 1;
+  assert(!backgammon::safeBearOff(game, backgammon::kBlack));
+  assert(backgammon::chooseComputerMove(game, backgammon::Difficulty::Medium, medium));
+  assert(backgammon::chooseComputerMove(game, backgammon::Difficulty::Hard, hard));
+  assert(std::memcmp(&medium, &hard, sizeof(hard)) == 0);
+
+  game = {};
+  game.turn = backgammon::kWhite;
+  game.point[23] = game.point[21] = game.point[20] = 1;
+  game.point[11] = -1;
+  game.whiteOff = 12;
+  game.blackOff = 14;
+  game.dice[0] = 2;
+  game.diceCount = 1;
+  assert(backgammon::plausible(game));
+  assert(backgammon::chooseComputerMove(game, backgammon::Difficulty::Hard, hard));
+  assert(hard.from == 20 && hard.to == 22);
+
+  for (uint8_t a = 1; a <= 6; ++a) {
+    for (uint8_t b = a; b <= 6; ++b) {
+      auto next = game;
+      next.diceCount = 0;
+      backgammon::roll(next, a, b);
+      uint8_t home[6] = {1, 0, 1, 1, 0, 0};
+      const uint8_t dice[] = {a, b, a, b};
+      assert(backgammon::futureBearOff(home, dice, a == b ? 4 : 2) ==
+             maximumOff(next, backgammon::kWhite) - game.whiteOff);
+    }
+  }
 
   backgammon::start(game);
   game.point[1] = -1;

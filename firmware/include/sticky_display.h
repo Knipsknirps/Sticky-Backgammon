@@ -134,17 +134,28 @@ class Display {
     return width;
   }
 
-  void refresh(bool full = false) {
-    if (!buffer_) return;
+  bool refresh(bool full = false) {
+    if (!buffer_) return false;
+#if !defined(STICKY_SSD2677)
+    if (!full && hasPrevious_ && memcmp(previous_, buffer_, kWidth * kHeight / 8) == 0) return true;
+#endif
+    const auto fail = [&]() {
+#if !defined(STICKY_SSD2677)
+      hasPrevious_ = false;
+#endif
+      digitalWrite(47, LOW);
+      Serial.println("Display refresh timed out");
+      return false;
+    };
     digitalWrite(47, HIGH);
-    reset();
+    if (!reset()) return fail();
 #if defined(STICKY_SSD2677)
     const uint8_t panelStatus[] = {0x2F, 0x0E};
     const uint8_t booster[] = {0x0F, 0x8B, 0x93, 0xC1};
     const uint8_t timing[] = {0x76, 0x76, 0x76, 0x5A, 0x9D, 0x8A, 0x76, 0x62};
     const uint8_t resolution[] = {0x03, 0x20, 0x02, 0xA8};
     const uint8_t zeros[] = {0, 0, 0, 0};
-    command(0x00); data(panelStatus, sizeof(panelStatus)); waitBusy(10000);
+    command(0x00); data(panelStatus, sizeof(panelStatus)); if (!waitBusy(10000)) return fail();
     command(0x06); data(booster, sizeof(booster));
     command(0xE7); data(0xC1);
     command(0x30); data(0x08);
@@ -154,10 +165,10 @@ class Display {
     command(0xE0); data(0x10);
     command(0x65); data(zeros, sizeof(zeros));
     command(0xE9); data(0x01);
-    waitBusy(10000);
+    if (!waitBusy(10000)) return fail();
     command(0xE0); data(0x12);
     command(0xE6); data(0xF1);
-    command(0xA5); waitBusy(10000);
+    command(0xA5); if (!waitBusy(10000)) return fail();
     command(0x10);
     for (int rowIndex = 0; rowIndex < kHeight; ++rowIndex) {
       const uint8_t* source = buffer_ + static_cast<size_t>(rowIndex) * 100;
@@ -174,11 +185,11 @@ class Display {
       }
       data(output, sizeof(output));
     }
-    command(0x04); waitBusy(10000);
-    command(0x12); data(0x00); waitBusy(30000);
+    command(0x04); if (!waitBusy(10000)) return fail();
+    command(0x12); data(0x00); if (!waitBusy(30000)) return fail();
 #else
     command(0x12);
-    waitBusy(10000);
+    if (!waitBusy(10000)) return fail();
     command(0x18); data(0x80);
     command(0x3C); data(0x01);
     const uint8_t softStart[] = {0xAE, 0xC7, 0xC3, 0xC0, 0x80};
@@ -193,20 +204,22 @@ class Display {
     const uint8_t zero[] = {0x00, 0x00};
     command(0x4E); data(zero, sizeof(zero));
     command(0x4F); data(zero, sizeof(zero));
-    const bool fast = !full && refreshCount_ > 0 && refreshCount_ % 100 != 0;
+    const bool fast = !full && hasPrevious_ && partialCount_ < 40;
     command(0x26); writeMonoFrame(fast ? previous_ : buffer_);
     command(0x24); writeMonoFrame(buffer_);
     command(0x21); data(fast ? 0x00 : 0x40);
     command(0x3C); data(fast ? 0x80 : 0x01);
     command(0x22); data(fast ? 0xFF : 0xF7);
     command(0x20);
-    waitBusy(30000);
+    if (!waitBusy(30000)) return fail();
     memcpy(previous_, buffer_, kWidth * kHeight / 8);
-    ++refreshCount_;
+    hasPrevious_ = true;
+    partialCount_ = fast ? partialCount_ + 1 : 0;
     command(0x10); data(0x03);
 #endif
     delay(50);
     digitalWrite(47, LOW);
+    return true;
   }
 
  private:
@@ -270,22 +283,24 @@ class Display {
       data(row, sizeof(row));
     }
   }
-  void reset() {
-    digitalWrite(17, LOW); delay(20); digitalWrite(17, HIGH); delay(10); waitBusy(5000);
+  bool reset() {
+    digitalWrite(17, LOW); delay(20); digitalWrite(17, HIGH); delay(10); return waitBusy(5000);
   }
-  void waitBusy(uint32_t timeout) {
+  bool waitBusy(uint32_t timeout) {
     const uint32_t start = millis();
 #if defined(STICKY_SSD2677)
     while (digitalRead(18) == LOW && millis() - start < timeout) delay(5);
 #else
     while (digitalRead(18) == HIGH && millis() - start < timeout) delay(5);
 #endif
+    return millis() - start < timeout;
   }
 
   uint8_t* buffer_ = nullptr;
 #if !defined(STICKY_SSD2677)
   uint8_t* previous_ = nullptr;
-  uint32_t refreshCount_ = 0;
+  bool hasPrevious_ = false;
+  uint8_t partialCount_ = 0;
 #endif
 };
 

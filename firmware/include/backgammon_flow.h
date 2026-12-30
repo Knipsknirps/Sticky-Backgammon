@@ -104,19 +104,100 @@ inline int bestContinuation(const Game& game, const uint8_t side, int& budget) {
   return best == -1000000 ? positionScore(game, side) : best;
 }
 
+inline bool safeBearOff(const Game& game, const uint8_t side) {
+  if (!allHome(game, side) || barCount(game, other(side)) != 0) return false;
+  const int first = side == kWhite ? 18 : 0;
+  for (int p = first; p < first + 6; ++p)
+    if (onPoint(game, p, other(side))) return false;
+  return true;
+}
+
+inline int futureBearOff(uint8_t* counts, const uint8_t* dice, int left) {
+  if (!left) return 0;
+  int remainingCheckers = 0;
+  for (int p = 0; p < 6; ++p) remainingCheckers += counts[p];
+  const int maximum = remainingCheckers < left ? remainingCheckers : left;
+  if (!maximum) return 0;
+  int best = 0;
+  for (int d = 0; d < left; ++d) {
+    bool duplicate = false;
+    for (int i = 0; i < d; ++i) if (dice[i] == dice[d]) duplicate = true;
+    if (duplicate) continue;
+    uint8_t remaining[4];
+    int n = 0;
+    for (int i = 0; i < left; ++i) if (i != d) remaining[n++] = dice[i];
+    const int die = dice[d];
+    int highest = 5;
+    while (highest >= 0 && !counts[highest]) --highest;
+    for (int p = 0; p < 6; ++p) {
+      if (!counts[p]) continue;
+      const bool off = p + 1 == die || (p + 1 < die && p == highest);
+      if (!off && p + 1 <= die) continue;
+      --counts[p];
+      if (!off) ++counts[p - die];
+      const int score = (off ? 1 : 0) + futureBearOff(counts, remaining, left - 1);
+      if (!off) --counts[p - die];
+      ++counts[p];
+      if (score > best) best = score;
+      if (best == maximum) return best;
+    }
+  }
+  return best;
+}
+
+inline int bearOffScore(const Game& game, const uint8_t side) {
+  uint8_t counts[6]{};
+  int pips = 0;
+  for (int p = 0; p < 6; ++p) {
+    const int point = side == kWhite ? 23 - p : p;
+    counts[p] = static_cast<uint8_t>(onPoint(game, point, side));
+    pips += counts[p] * (p + 1);
+  }
+  int expectedOff = 0;
+  for (uint8_t a = 1; a <= 6; ++a) {
+    for (uint8_t b = a; b <= 6; ++b) {
+      const uint8_t dice[] = {a, b, a, b};
+      expectedOff += (a == b ? 1 : 2) * futureBearOff(counts, dice, a == b ? 4 : 2);
+    }
+  }
+  return offCount(game, side) * 100000 + expectedOff * 50 - pips * 2;
+}
+
+inline int bestBearOffContinuation(const Game& game, const uint8_t side, int& budget) {
+  if (budget <= 0 || game.turn != side || over(game) || !game.diceCount)
+    return bearOffScore(game, side);
+  --budget;
+  Move list[kMaxMoves];
+  const int count = moves(game, list);
+  int best = -1000000;
+  for (int i = 0; i < count && budget > 0; ++i) {
+    bool duplicate = false;
+    for (int j = 0; j < i; ++j)
+      if (list[i].from == list[j].from && list[i].to == list[j].to && list[i].die == list[j].die)
+        duplicate = true;
+    if (duplicate) continue;
+    Game next = game;
+    if (!play(next, list[i])) continue;
+    const int score = bestBearOffContinuation(next, side, budget);
+    if (score > best) best = score;
+  }
+  return best == -1000000 ? bearOffScore(game, side) : best;
+}
+
 inline bool chooseComputerMove(const Game& game, const Difficulty difficulty, Move& chosen) {
   Move list[kMaxMoves];
   const int count = moves(game, list);
   if (count == 0) return false;
   chosen = list[0];
-  if (difficulty == Difficulty::Easy) return true;
   int best = -1000000;
+  const bool bearOff = difficulty == Difficulty::Hard && safeBearOff(game, game.turn);
   for (int i = 0; i < count; ++i) {
     Game next = game;
     if (!play(next, list[i])) continue;
     int budget = 128;
-    const int score =
-        difficulty == Difficulty::Hard ? bestContinuation(next, game.turn, budget) : positionScore(next, game.turn);
+    const int score = bearOff ? bestBearOffContinuation(next, game.turn, budget)
+        : difficulty == Difficulty::Easy ? positionScore(next, game.turn)
+        : bestContinuation(next, game.turn, budget);
     if (score > best) {
       best = score;
       chosen = list[i];
