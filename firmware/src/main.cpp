@@ -183,9 +183,6 @@ void drawBoard() {
     drawChecker(barX + kBarWidth / 2, kBoardTop + kBoardHeight / 2 + 18 + n * blackSpacing, false);
 
   const int offY = kBoardTop + kBoardHeight / 2 - 16;
-  display.rect(kBoardLeft + kBoardWidth, offY, 54, 28);
-  display.fontText(kBoardLeft + kBoardWidth + 3, offY + 2, "OFF", toybox_10);
-
   if (picked >= backgammon::kFromBar) {
     int x = barX;
     int y = kBoardTop;
@@ -205,6 +202,7 @@ void drawBoard() {
       if (moves[i].from != picked) continue;
       if (moves[i].to == backgammon::kBearOff) {
         frameRect(kBoardLeft + kBoardWidth, offY, 54, 28, sticky::kBlack, 2);
+        display.fontText(kBoardLeft + kBoardWidth + 3, offY + 2, "OFF", toybox_10);
       } else {
         const int dest = moves[i].to;
         const int cy = dest < 12 ? kBoardTop + kBoardHeight / 2 - 18
@@ -221,6 +219,9 @@ void drawBoard() {
     const int y = dest < 12 ? kBoardTop : kBoardTop + kBoardHeight / 2;
     frameRect(pointX(dest), y, kPointWidth, kBoardHeight / 2, sticky::kWhite, 5);
     frameRect(pointX(dest), y, kPointWidth, kBoardHeight / 2, sticky::kBlack, 2);
+  } else if (computer.active() && computer.destination() == backgammon::kBearOff) {
+    frameRect(kBoardLeft + kBoardWidth, offY, 54, 28, sticky::kBlack, 2);
+    display.fontText(kBoardLeft + kBoardWidth + 3, offY + 2, "OFF", toybox_10);
   }
 
   char status[40];
@@ -237,7 +238,9 @@ void drawBoard() {
     int used = snprintf(status, sizeof(status), "CPU DICE");
     for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
       used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
-    if (!game.diceCount) snprintf(status, sizeof(status), "CPU TURN");
+    if (!game.diceCount && computer.active() && computer.destination() == -2)
+      snprintf(status, sizeof(status), "CPU DICE %d %d", computer.dieA(), computer.dieB());
+    else if (!game.diceCount) snprintf(status, sizeof(status), "CPU TURN DONE");
   } else if (!game.diceCount) {
     snprintf(status, sizeof(status), "YOUR TURN: ROLL");
   } else {
@@ -286,7 +289,7 @@ void draw() {
     display.fontText(100, 230, "CHECK DISPLAY AND TOUCH", toybox_20);
     drawButton(310, 355, 180, 60, "MENU");
   }
-  display.refresh();
+  if (!display.refresh()) dirty = true;
 }
 
 void persistGame() {
@@ -514,7 +517,12 @@ void sleepNow() {
     dirty = true;
     return;
   }
-  display.refresh(true);
+  if (!display.refresh(true)) {
+    sleepError = true;
+    screen = Screen::Menu;
+    dirty = true;
+    return;
+  }
   if (!sticky::enterDeepSleep()) {
     sleepError = true;
     if (!touch.begin()) {

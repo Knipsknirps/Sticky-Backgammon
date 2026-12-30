@@ -99,11 +99,24 @@ int main() {
   loop();
   assert(screen == Screen::Menu);
   assert(sim::refreshModes.size() == 1 && sim::refreshModes[0] == 0xF7);
-  for (int i = 0; i < 99; ++i) display.refresh();
-  assert(sim::refreshModes.size() == 100);
-  for (size_t i = 1; i < 100; ++i) assert(sim::refreshModes[i] == 0xFF);
   display.refresh();
-  assert(sim::refreshModes[100] == 0xF7);
+  assert(sim::refreshModes.size() == 1);
+  for (int i = 0; i < 40; ++i) {
+    display.pixel(799, 479, i % 2 ? sticky::kWhite : sticky::kBlack);
+    display.refresh();
+  }
+  assert(sim::refreshModes.size() == 41);
+  for (size_t i = 1; i <= 40; ++i) assert(sim::refreshModes[i] == 0xFF);
+  display.pixel(799, 479, sticky::kBlack);
+  display.refresh();
+  assert(sim::refreshModes[41] == 0xF7);
+  display.refresh(true);
+  assert(sim::refreshModes[42] == 0xF7);
+  sim::displayBusy = true;
+  display.pixel(799, 479, sticky::kWhite);
+  assert(!display.refresh());
+  sim::displayBusy = false;
+  assert(display.refresh() && sim::refreshModes.back() == 0xF7);
   assert(batteryValid && batteryPercent == 75);
   sim::batteryFailure = true;
   readBattery();
@@ -121,8 +134,9 @@ int main() {
   assert(screen == Screen::Menu);
   tapScreen(400, 155);
   assert(screen == Screen::Difficulty);
-  tapScreen(400, 155);
+  tapScreen(400, 325);
   assert(screen == Screen::Board);
+  assert(difficulty == backgammon::Difficulty::Hard);
   assert(hasSavedGame && sim::preferences.count("state"));
   const auto opening = game;
   sim::storageFailure = true;
@@ -330,7 +344,21 @@ int main() {
   const auto* legacyBytes = reinterpret_cast<const unsigned char*>(&legacy);
   sim::preferences["game"] = std::vector<unsigned char>(legacyBytes, legacyBytes + sizeof(legacy));
   assert(store.load(invalid) == sticky::LoadResult::Loaded && invalid.hasGame &&
-         invalid.saved.difficulty == backgammon::Difficulty::Medium);
+         invalid.saved.difficulty == backgammon::Difficulty::Easy);
+  sticky::StoredState oldState{};
+  oldState.version = 1;
+  oldState.hasGame = 1;
+  oldState.saved = legacy;
+  oldState.saved.difficulty = backgammon::Difficulty::Hard;
+  oldState.stats.won = 7;
+  const auto* oldBytes = reinterpret_cast<const unsigned char*>(&oldState);
+  sim::preferences["state"] = std::vector<unsigned char>(oldBytes, oldBytes + sizeof(oldState));
+  assert(store.load(invalid) == sticky::LoadResult::Loaded && invalid.version == 2 &&
+         invalid.stats.won == 7 && invalid.saved.difficulty == backgammon::Difficulty::Medium);
+  invalid.saved.difficulty = backgammon::Difficulty::Hard;
+  assert(store.save(invalid));
+  assert(store.load(invalid) == sticky::LoadResult::Loaded &&
+         invalid.saved.difficulty == backgammon::Difficulty::Hard);
   sim::storageFailure = true;
   assert(store.load(invalid) == sticky::LoadResult::Error);
   assert(!store.save(invalid));

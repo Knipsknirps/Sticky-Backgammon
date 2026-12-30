@@ -22,13 +22,14 @@ inline uint16_t batteryPercent = 75;
 inline int wakeCause = 0;
 inline bool sleepFailure = false;
 inline bool deepSleep = false;
+inline bool displayBusy = false;
 }
 
 constexpr int HIGH = 1, LOW = 0, INPUT = 0, OUTPUT = 1, INPUT_PULLUP = 2;
 inline void pinMode(int, int) {}
 inline void digitalWrite(int pin, int value) { sim::pins[pin] = value; }
 inline int digitalRead(int pin) {
-  if (pin == 18) return LOW;
+  if (pin == 18) return sim::displayBusy ? HIGH : LOW;
   if (pin >= 4 && pin <= 6) {
     if (pin == 4 && sim::buttonReleaseAt && sim::now >= sim::buttonReleaseAt) {
       sim::buttonDown[0] = false;

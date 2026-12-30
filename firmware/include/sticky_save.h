@@ -19,7 +19,7 @@ struct Statistics {
 };
 
 struct StoredState {
-  uint32_t version = 1;
+  uint32_t version = 2;
   Statistics stats{};
   SavedGame saved{};
   uint8_t hasGame = 0;
@@ -37,8 +37,12 @@ class SaveStore {
       const bool read = prefs.getBytesLength("state") == sizeof(candidate) &&
                         prefs.getBytes("state", &candidate, sizeof(candidate)) == sizeof(candidate);
       prefs.end();
-      if (!read || candidate.version != 1 || candidate.hasGame > 1 ||
+      if (!read || (candidate.version != 1 && candidate.version != 2) || candidate.hasGame > 1 ||
           (candidate.hasGame && !validGame(candidate.saved))) return LoadResult::Error;
+      if (candidate.version == 1) {
+        if (candidate.hasGame) migrateDifficulty(candidate.saved);
+        candidate.version = 2;
+      }
       result = candidate;
       return LoadResult::Loaded;
     }
@@ -51,13 +55,14 @@ class SaveStore {
                       prefs.getBytes("game", &candidate, sizeof(candidate)) == sizeof(candidate);
     prefs.end();
     if (!read || !validGame(candidate)) return LoadResult::Error;
+    migrateDifficulty(candidate);
     result.saved = candidate;
     result.hasGame = 1;
     return LoadResult::Loaded;
   }
 
   bool save(const StoredState& state) {
-    if (state.version != 1 || state.hasGame > 1 ||
+    if (state.version != 2 || state.hasGame > 1 ||
         (state.hasGame && !validGame(state.saved))) return false;
     Preferences prefs;
     if (!prefs.begin("backgammon", false)) return false;
@@ -67,6 +72,10 @@ class SaveStore {
   }
 
  private:
+  static void migrateDifficulty(SavedGame& saved) {
+    saved.difficulty = saved.difficulty == backgammon::Difficulty::Hard
+        ? backgammon::Difficulty::Medium : backgammon::Difficulty::Easy;
+  }
   static bool validGame(const SavedGame& candidate) {
     return candidate.version == 1 && candidate.difficulty <= backgammon::Difficulty::Hard &&
            backgammon::plausible(candidate.game) && !backgammon::over(candidate.game);

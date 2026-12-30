@@ -48,11 +48,18 @@ einem Neustart über **Continue Game** fortgesetzt werden. Ein neues Spiel
 ersetzt den bisherigen Spielstand. Bei einem Speicherfehler erscheint
 **SAVE FAILED**.
 
+Easy entspricht der bisherigen mittleren, Medium der bisherigen schweren KI.
+Hard verwendet im kontaktfreien Ausspielen eine zusätzliche Bewertung der
+folgenden Würfelmöglichkeiten. Beim Laden älterer Spielstände werden deren
+Schwierigkeitsstufen entsprechend angepasst.
+
 **Stats** zeigt Siege, Niederlagen und die erreichten Punkte für Spieler und
 Computer; **Reset** setzt sie nach Bestätigung zurück. Ohne Verdopplungswürfel
 zählt ein einfacher Sieg 1 Punkt, Gammon 2 und Backgammon 3 Punkte.
-Ein vollständiger Display-Refresh erfolgt beim Start und danach alle 100
-Aktualisierungen; dazwischen kann Ghosting auftreten.
+Beim Start und nach höchstens 40 schnellen Aktualisierungen erfolgt ein
+vollständiger Display-Refresh; unveränderte Bilder werden nicht neu übertragen.
+Die schnellen Aktualisierungen verwenden weiterhin das gesamte Bild als
+Vergleichsbasis; Ghosting und die geeignete Häufigkeit müssen am Gerät geprüft werden.
 
 Ein kurzer Druck auf die obere AI/OK-Taste versetzt das Gerät in den
 stromsparenden Schlafmodus und zeigt `docs/images/orb.bmp`. Zum Aufwecken
