@@ -29,3 +29,10 @@ lang weder Spielerzüge noch Computerzüge ausgeführt werden. Ein simulierter
 Refresh-Timeout startet die Anzeigezeit nicht vorzeitig.
 Status: [SIM]. Controller: SSD1677.
 Quelle: https://github.com/Knipsknirps/Sticky-Backgammon/blob/257efec3bc699ca418a635e08446e0d18cccbdfb/firmware/tests/sticky_sim_test.cpp
+
+## 2026-12-30 Firmware mit Eröffnungsanzeige (Sticky-Backgammon@bdf3182)
+Der Nutzer berichtet, die aktualisierte Firmware erfolgreich auf seinem Gerät
+getestet zu haben. Einzelne Messergebnisse wurden nicht genannt.
+Status: [HW]. Controller: SSD1677.
+Quelle: Nutzerbericht vom 2026-12-30; Firmware:
+https://github.com/Knipsknirps/Sticky-Backgammon/blob/bdf3182fc448a4ace8dbfaaeb8d2bba2c74f92d0/firmware/bin/sticky_backgammon.bin
