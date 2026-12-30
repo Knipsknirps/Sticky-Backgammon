@@ -37,6 +37,10 @@ uint32_t lastAiMove = 0;
 uint32_t passStartedAt = 0;
 bool passActive = false;
 bool dirty = true;
+bool openingNotice = false;
+bool openingPainted = false;
+uint8_t openingWhite = 0, openingBlack = 0;
+uint32_t openingShownAt = 0;
 backgammon::Difficulty difficulty = backgammon::Difficulty::Easy;
 backgammon::ComputerTurn computer;
 using namespace sticky;
@@ -228,6 +232,8 @@ void drawBoard() {
   const bool yourTurn = game.turn == seat && !computer.active();
   if (backgammon::over(game)) {
     snprintf(status, sizeof(status), "GAME OVER");
+  } else if (openingNotice) {
+    snprintf(status, sizeof(status), "OPENING: WHITE %d  BLACK %d", openingWhite, openingBlack);
   } else if (saveError) {
     snprintf(status, sizeof(status), "SAVE FAILED");
   } else if (passActive) {
@@ -248,11 +254,13 @@ void drawBoard() {
     for (int i = 0; i < game.diceCount && used > 0 && used < static_cast<int>(sizeof(status)); ++i)
       used += snprintf(status + used, sizeof(status) - used, " %d", static_cast<int>(game.dice[i]));
   }
-  const bool canRoll = !backgammon::over(game) && !passActive && yourTurn && !game.diceCount;
-  const EpdFontData& statusFont = game.diceCount || !yourTurn ? toybox_20 : toybox_10;
+  const bool canRoll = !backgammon::over(game) && !openingNotice && !passActive && yourTurn && !game.diceCount;
+  const EpdFontData& statusFont = (game.diceCount || !yourTurn || openingNotice) &&
+      display.fontWidth(status, toybox_20) <= 500 ? toybox_20 : toybox_10;
   const int statusWidth = display.fontWidth(status, statusFont);
   const int statusX = canRoll ? 430 - statusWidth / 2 : 730 - statusWidth;
   display.fontText(statusX, 430, status, statusFont);
+  if (openingNotice && saveError) display.fontText(55, 74, "SAVE FAILED", toybox_10);
   char off[20];
   snprintf(off, sizeof(off), "OFF %d / %d", static_cast<int>(game.whiteOff), static_cast<int>(game.blackOff));
   display.fontText(kBoardLeft, 429, off, toybox_20);
@@ -290,6 +298,10 @@ void draw() {
     drawButton(310, 355, 180, 60, "MENU");
   }
   if (!display.refresh()) dirty = true;
+  else if (screen == Screen::Board && openingNotice && !openingPainted) {
+    openingPainted = true;
+    openingShownAt = millis();
+  }
 }
 
 void persistGame() {
@@ -336,9 +348,10 @@ void startSolo() {
   passActive = false;
   resultRecorded = false;
   backgammon::start(game);
-  uint8_t white, black;
-  do { white = die(); black = die(); } while (white == black);
-  backgammon::openingRoll(game, white, black);
+  do { openingWhite = die(); openingBlack = die(); } while (openingWhite == openingBlack);
+  backgammon::openingRoll(game, openingWhite, openingBlack);
+  openingNotice = true;
+  openingPainted = false;
   persistGame();
   screen = Screen::Board;
   dirty = true;
@@ -368,6 +381,7 @@ void tap(int x, int y) {
       picked = -2;
       computer.reset();
       passActive = false;
+      openingNotice = false;
       resultRecorded = false;
       screen = Screen::Board;
     }
@@ -440,7 +454,7 @@ void tap(int x, int y) {
     return;
   }
   if (screen != Screen::Board || backgammon::over(game)) return;
-  if (computer.active() || passActive) return;
+  if (computer.active() || passActive || openingNotice) return;
   const bool yourTurn = game.turn == seat;
   if (!yourTurn) return;
   if (x >= 660 && x < 780 && y >= 426 && y < 466 && game.diceCount == 0) {
@@ -562,6 +576,7 @@ void setup() {
   saveError = loaded == sticky::LoadResult::Error;
   if (saveError) Serial.println("Backgammon save could not be read");
   screen = Screen::Menu;
+  openingNotice = false;
   readBattery();
   dirty = true;
 }
@@ -574,11 +589,16 @@ void loop() {
     return;
   }
   if (screen == Screen::Menu && millis() - lastBatteryRead >= 60000) readBattery();
+  if (openingNotice && openingPainted && millis() - openingShownAt >= 2200) {
+    openingNotice = false;
+    dirty = true;
+  }
   if (passActive && millis() - passStartedAt >= 1800) {
     passActive = false;
     dirty = true;
   }
-  if (screen == Screen::Board && !passActive && (computer.active() || game.turn != seat)) computerTurn();
+  if (screen == Screen::Board && !openingNotice && !passActive &&
+      (computer.active() || game.turn != seat)) computerTurn();
   uint16_t x = 0, y = 0;
   const TouchEvent event = touch.read(x, y);
   if (event == TouchEvent::Tap) tap(x, y);
@@ -596,6 +616,7 @@ void loop() {
     computer.reset();
     picked = -2;
     passActive = false;
+    openingNotice = false;
     screen = screen == Screen::ConfirmReset ? Screen::Stats : Screen::Menu;
     dirty = true;
   }

@@ -48,6 +48,9 @@ einem Neustart über **Continue Game** fortgesetzt werden. Ein neues Spiel
 ersetzt den bisherigen Spielstand. Bei einem Speicherfehler erscheint
 **SAVE FAILED**.
 
+Zu Beginn zeigt das Spielfeld die beiden Eröffnungswürfel für Weiß (Spieler)
+und Schwarz (Computer). Der höhere Wurf beginnt mit diesen beiden Augen.
+
 Easy entspricht der bisherigen mittleren, Medium der bisherigen schweren KI.
 Hard verwendet im kontaktfreien Ausspielen eine zusätzliche Bewertung der
 folgenden Würfelmöglichkeiten. Beim Laden älterer Spielstände werden deren

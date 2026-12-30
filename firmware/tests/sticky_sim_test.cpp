@@ -359,6 +359,42 @@ int main() {
   assert(store.save(invalid));
   assert(store.load(invalid) == sticky::LoadResult::Loaded &&
          invalid.saved.difficulty == backgammon::Difficulty::Hard);
+  sim::preferences.clear();
+  storageReady = true;
+  for (uint8_t first = backgammon::kWhite; first <= backgammon::kBlack; ++first) {
+    do { startSolo(); } while (game.turn != first);
+    const auto initial = game;
+    assert(openingWhite != openingBlack && openingWhite == game.dice[0] &&
+           openingBlack == game.dice[1] &&
+           (openingWhite > openingBlack) == (game.turn == backgammon::kWhite));
+    sim::displayBusy = true;
+    draw();
+    assert(openingNotice && !openingPainted && dirty);
+    sim::now += 3000;
+    sim::displayBusy = false;
+    loop();
+    assert(openingNotice && openingPainted && !computer.active() &&
+           std::memcmp(&initial, &game, sizeof(game)) == 0);
+    const auto noticeFrame = sim::frame;
+    const uint8_t original = openingWhite;
+    openingWhite = openingWhite == 6 ? 1 : openingWhite + 1;
+    dirty = true;
+    draw();
+    assert(noticeFrame != sim::frame);
+    openingWhite = original;
+    dirty = true;
+    draw();
+    tapScreen(pointX(18) + kPointWidth / 2, 380);
+    assert(openingNotice && picked == -2 && !computer.active() &&
+           std::memcmp(&initial, &game, sizeof(game)) == 0);
+    sim::now = openingShownAt + 2199;
+    loop();
+    assert(openingNotice && !computer.active());
+    sim::now = openingShownAt + 2200;
+    loop();
+    assert(!openingNotice);
+    assert(first == backgammon::kWhite ? !computer.active() : computer.active());
+  }
   sim::storageFailure = true;
   assert(store.load(invalid) == sticky::LoadResult::Error);
   assert(!store.save(invalid));
